@@ -204,10 +204,47 @@ export default function App() {
     const biradsCode = analysisResult?.birads?.code || '';
     const dimensions = analysisResult?.lesion_dimensions || '';
 
-    const escapedReport = finalReport
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;');
+    const escapeHtml = (str) =>
+      str
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+
+    const lines = finalReport.split('\n');
+    const blocks = [];
+    let currentBlock = [];
+
+    lines.forEach((line) => {
+      const trimmed = line.trim();
+      if (/^[1-4]\.\s+[А-ШЃЅЈЉЊЌЏ]/.test(trimmed) && currentBlock.length > 0) {
+        blocks.push(currentBlock.join('\n'));
+        currentBlock = [line];
+      } else {
+        currentBlock.push(line);
+      }
+    });
+    if (currentBlock.length > 0) {
+      blocks.push(currentBlock.join('\n'));
+    }
+
+    const formattedSectionsHtml = blocks
+      .map((block, index) => {
+        const blockLines = block.trim().split('\n');
+        const firstLine = blockLines[0]?.trim() || '';
+        const rest = blockLines.slice(1).join('\n').trim();
+
+        if (index === 0 && !/^[1-4]\./.test(firstLine)) {
+          return `<div class="doc-title">${escapeHtml(block.trim())}</div>`;
+        }
+
+        return `
+          <div class="section-block">
+            <div class="section-heading">${escapeHtml(firstLine)}</div>
+            <div class="section-content">${escapeHtml(rest)}</div>
+          </div>
+        `;
+      })
+      .join('');
 
     printWindow.document.write(`
       <!DOCTYPE html>
@@ -216,23 +253,33 @@ export default function App() {
         <meta charset="UTF-8" />
         <title>MedAI Извештај - ${studyId}</title>
         <style>
+          @page {
+            size: A4;
+            margin: 18mm 16mm;
+          }
+          * {
+            box-sizing: border-box;
+          }
           body {
             font-family: 'Segoe UI', Arial, sans-serif;
             color: #1e293b;
-            margin: 36px 44px;
-            line-height: 1.65;
-            font-size: 13.5px;
+            margin: 0;
+            padding: 0;
+            line-height: 1.55;
+            font-size: 12.5px;
           }
           .header {
             display: flex;
             justify-content: space-between;
             align-items: center;
             border-bottom: 2px solid #2563eb;
-            padding-bottom: 12px;
-            margin-bottom: 20px;
+            padding-bottom: 10px;
+            margin-bottom: 16px;
+            break-inside: avoid;
+            page-break-inside: avoid;
           }
           .brand {
-            font-size: 20px;
+            font-size: 19px;
             font-weight: 700;
             color: #0f172a;
           }
@@ -241,22 +288,24 @@ export default function App() {
           }
           .meta {
             text-align: right;
-            font-size: 12px;
+            font-size: 11.5px;
             color: #475569;
           }
           .summary-box {
             display: flex;
-            gap: 20px;
+            gap: 18px;
             background: #f8fafc;
             border: 1px solid #cbd5e1;
             border-radius: 8px;
-            padding: 14px;
-            margin-bottom: 20px;
+            padding: 12px;
+            margin-bottom: 18px;
+            break-inside: avoid;
+            page-break-inside: avoid;
           }
           .img-wrap {
             position: relative;
-            width: 210px;
-            height: 160px;
+            width: 195px;
+            height: 145px;
             background: #0f172a;
             border-radius: 6px;
             overflow: hidden;
@@ -272,8 +321,8 @@ export default function App() {
             justify-content: center;
           }
           .img-inner img.base {
-            max-width: 210px;
-            max-height: 160px;
+            max-width: 195px;
+            max-height: 145px;
             display: block;
           }
           .img-inner img.mask {
@@ -284,32 +333,64 @@ export default function App() {
             object-fit: fill;
           }
           .metrics {
-            font-size: 12.5px;
+            font-size: 12px;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
           }
           .metrics p {
-            margin: 4px 0;
+            margin: 3px 0;
           }
-          .report-body {
+          .doc-title {
+            font-size: 15px;
+            font-weight: 700;
+            color: #0f172a;
+            margin-bottom: 14px;
+            padding-bottom: 6px;
+            border-bottom: 1px solid #e2e8f0;
+            break-after: avoid;
+            page-break-after: avoid;
+          }
+          .section-block {
+            margin-bottom: 14px;
+            break-inside: avoid;
+            page-break-inside: avoid;
+          }
+          .section-heading {
+            font-size: 13px;
+            font-weight: 700;
+            color: #1e3a8a;
+            background: #eff6ff;
+            padding: 5px 10px;
+            border-left: 3px solid #2563eb;
+            margin-bottom: 6px;
+            break-after: avoid;
+            page-break-after: avoid;
+          }
+          .section-content {
             white-space: pre-wrap;
-            font-size: 13.5px;
+            padding-left: 10px;
             color: #0f172a;
           }
           .footer {
-            margin-top: 40px;
-            padding-top: 16px;
+            margin-top: 28px;
+            padding-top: 12px;
             border-top: 1px solid #cbd5e1;
             display: flex;
             justify-content: space-between;
-            font-size: 12px;
+            align-items: flex-end;
+            font-size: 11px;
             color: #475569;
+            break-inside: avoid;
+            page-break-inside: avoid;
           }
           .signature {
             text-align: right;
           }
           .sig-line {
-            margin-top: 28px;
+            margin-top: 26px;
             border-top: 1px solid #334155;
-            width: 220px;
+            width: 210px;
             padding-top: 4px;
           }
         </style>
@@ -340,7 +421,7 @@ export default function App() {
           </div>
         </div>
 
-        <div class="report-body">${escapedReport}</div>
+        ${formattedSectionsHtml}
 
         <div class="footer">
           <div>Генерирано со помош на MedAI. Потребна е верификација од лекар специјалист.</div>
