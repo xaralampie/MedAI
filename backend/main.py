@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from ai_bridge import analyze_ultrasound, transcribe_audio, generate_final_report
+from backend.ai_bridge import analyze_ultrasound, transcribe_audio, generate_final_report
 
 app = FastAPI(title="MedAI Ultrasound API")
 
@@ -65,7 +65,6 @@ async def api_transcribe(audio: UploadFile = File(...)):
         text = transcribe_audio(str(temp_path))
         return {"transcript": text}
     finally:
-        # Го бришеме привремениот аудио фајл за да не зафаќа диск на RepoRun (лимит 4 GB)
         if temp_path.exists():
             temp_path.unlink()
 
@@ -76,7 +75,6 @@ async def api_generate_report(payload: ReportRequest):
     return {"final_report": final_text}
 
 
-# Сервирање на React фронтендот (работи и локално на Windows и на RepoRun)
 FRONTEND_DIST = BASE_DIR.parent / "medai-frontend" / "dist"
 if not FRONTEND_DIST.exists():
     FRONTEND_DIST = BASE_DIR / "dist"
