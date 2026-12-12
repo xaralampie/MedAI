@@ -22,6 +22,18 @@ def _softmax(x: np.ndarray) -> np.ndarray:
     return e / np.sum(e)
 
 
+def _estimate_birads(label: str, confidence: float) -> dict:
+    if label == "normal":
+        return {"code": "BI-RADS 1", "description": "Негативен / уреден ултразвучен наод"}
+    if label == "benign":
+        if confidence >= 0.80:
+            return {"code": "BI-RADS 2", "description": "Бениген наод (рутинско следење)"}
+        return {"code": "BI-RADS 3", "description": "Веројатно бениген наод (краткорочна контрола за 6 месеци)"}
+    if confidence >= 0.85:
+        return {"code": "BI-RADS 5", "description": "Високо суспектен наод за малигнитет (потребна биопсија)"}
+    return {"code": "BI-RADS 4", "description": "Суспектен наод (се препорачува хистопатолошка верификација)"}
+
+
 def predict_ultrasound(
     image_path: str,
     classifier_path: str = "models/classifier.onnx",
@@ -40,17 +52,39 @@ def predict_ultrasound(
     seg_in_name = seg_sess.get_inputs()[0].name
     seg_logits = seg_sess.run(None, {seg_in_name: _preprocess(image_path, 256)})[0][0, 0]
     mask_prob = 1.0 / (1.0 + np.exp(-seg_logits))
-    mask_uint8 = (mask_prob > 0.5).astype(np.uint8) * 255
+    binary_mask = mask_prob > 0.5
 
-    mask_img = Image.fromarray(mask_uint8, mode="L")
+    ys, xs = np.where(binary_mask)
+    if len(xs) > 0 and len(ys) > 0:
+        width_px = int(xs.max() - xs.min() + 1)
+        height_px = int(ys.max() - ys.min() + 1)
+        width_mm = round(width_px * 0.15, 1)
+        height_mm = round(height_px * 0.15, 1)
+        lesion_dimensions = f"{width_mm} × {height_mm} mm ({width_px} × {height_px} px)"
+    else:
+        lesion_dimensions = "Нема детектирана фокална лезија"
+
+    h, w = binary_mask.shape
+    rgba = np.zeros((h, w, 4), dtype=np.uint8)
+    if label == "malignant":
+        rgba[binary_mask] = [239, 68, 68, 190]
+    elif label == "benign":
+        rgba[binary_mask] = [14, 165, 233, 185]
+    else:
+        rgba[binary_mask] = [16, 185, 129, 160]
+
+    mask_img = Image.fromarray(rgba, mode="RGBA")
     buf = io.BytesIO()
     mask_img.save(buf, format="PNG")
     mask_b64 = base64.b64encode(buf.getvalue()).decode("utf-8")
 
-    coverage_pct = float(np.mean(mask_prob > 0.5) * 100.0)
+    coverage_pct = float(np.mean(binary_mask) * 100.0)
+    birads = _estimate_birads(label, confidence)
+
     initial_report = (
         f"Почетен нацрт од ултразвучна слика: предвидена класа '{label}' "
-        f"(доверба {confidence:.1%}), проценета површина на маска {coverage_pct:.1f}%."
+        f"(доверба {confidence:.1%}), проценета површина на маска {coverage_pct:.1f}%, "
+        f"димензии {lesion_dimensions}, ориентирна категорија {birads['code']}."
     )
 
     return {
@@ -59,5 +93,7 @@ def predict_ultrasound(
         "probabilities": {LABELS[i]: float(probs[i]) for i in range(len(LABELS))},
         "mask_base64": mask_b64,
         "mask_coverage_pct": coverage_pct,
+        "lesion_dimensions": lesion_dimensions,
+        "birads": birads,
         "initial_report": initial_report,
     }

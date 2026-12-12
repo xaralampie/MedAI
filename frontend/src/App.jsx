@@ -2,7 +2,7 @@ import React, { useState, useRef } from 'react';
 import {
   Upload, Activity, FileText, Layers, Eye, EyeOff,
   AlertTriangle, Mic, Square, ZoomIn, ZoomOut, RotateCcw,
-  Download, Sparkles, Sliders, Copy, Check, Loader2, Printer
+  Download, Sparkles, Sliders, Copy, Check, Loader2, Printer, ShieldCheck
 } from 'lucide-react';
 
 const CLASS_BADGES = {
@@ -25,6 +25,7 @@ export default function App() {
   const [previewUrl, setPreviewUrl] = useState('');
   const [maskUrl, setMaskUrl] = useState('');
   const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [anonymizeHeader, setAnonymizeHeader] = useState(true);
 
   const [analysisResult, setAnalysisResult] = useState(null);
 
@@ -39,16 +40,38 @@ export default function App() {
   const [copied, setCopied] = useState(false);
 
   const [showMask, setShowMask] = useState(true);
-  const [maskOpacity, setMaskOpacity] = useState(65);
+  const [maskOpacity, setMaskOpacity] = useState(70);
   const [zoom, setZoom] = useState(1);
 
   const apiBase = window.location.port === '5173' ? 'http://127.0.0.1:8000' : '';
 
-  const handleFileChange = (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-    setSelectedFile(file);
-    setPreviewUrl(URL.createObjectURL(file));
+  const prepareImageFile = async (file, shouldAnonymize) => {
+    if (!shouldAnonymize) return file;
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        canvas.width = img.width;
+        canvas.height = img.height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0);
+        const maskHeight = Math.round(img.height * 0.11);
+        ctx.fillStyle = '#000000';
+        ctx.fillRect(0, 0, img.width, maskHeight);
+        canvas.toBlob((blob) => {
+          resolve(new File([blob], file.name, { type: file.type || 'image/png' }));
+        }, file.type || 'image/png');
+      };
+      img.src = URL.createObjectURL(file);
+    });
+  };
+
+  const handleFileChange = async (e) => {
+    const rawFile = e.target.files[0];
+    if (!rawFile) return;
+    const processedFile = await prepareImageFile(rawFile, anonymizeHeader);
+    setSelectedFile(processedFile);
+    setPreviewUrl(URL.createObjectURL(processedFile));
     setMaskUrl('');
     setAnalysisResult(null);
     setFinalReport('');
@@ -175,12 +198,176 @@ export default function App() {
 
   const handlePrintPdf = () => {
     if (!finalReport) return;
-    window.print();
+    const printWindow = window.open('', '_blank', 'width=900,height=1000');
+    const today = new Date().toLocaleDateString('mk-MK');
+    const studyId = analysisResult?.study_id || 'N/A';
+    const biradsCode = analysisResult?.birads?.code || '';
+    const dimensions = analysisResult?.lesion_dimensions || '';
+
+    const escapedReport = finalReport
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+
+    printWindow.document.write(`
+      <!DOCTYPE html>
+      <html lang="mk">
+      <head>
+        <meta charset="UTF-8" />
+        <title>MedAI Извештај - ${studyId}</title>
+        <style>
+          body {
+            font-family: 'Segoe UI', Arial, sans-serif;
+            color: #1e293b;
+            margin: 36px 44px;
+            line-height: 1.65;
+            font-size: 13.5px;
+          }
+          .header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 2px solid #2563eb;
+            padding-bottom: 12px;
+            margin-bottom: 20px;
+          }
+          .brand {
+            font-size: 20px;
+            font-weight: 700;
+            color: #0f172a;
+          }
+          .brand span {
+            color: #2563eb;
+          }
+          .meta {
+            text-align: right;
+            font-size: 12px;
+            color: #475569;
+          }
+          .summary-box {
+            display: flex;
+            gap: 20px;
+            background: #f8fafc;
+            border: 1px solid #cbd5e1;
+            border-radius: 8px;
+            padding: 14px;
+            margin-bottom: 20px;
+          }
+          .img-wrap {
+            position: relative;
+            width: 210px;
+            height: 160px;
+            background: #0f172a;
+            border-radius: 6px;
+            overflow: hidden;
+            flex-shrink: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+          }
+          .img-inner {
+            position: relative;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+          }
+          .img-inner img.base {
+            max-width: 210px;
+            max-height: 160px;
+            display: block;
+          }
+          .img-inner img.mask {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: fill;
+          }
+          .metrics {
+            font-size: 12.5px;
+          }
+          .metrics p {
+            margin: 4px 0;
+          }
+          .report-body {
+            white-space: pre-wrap;
+            font-size: 13.5px;
+            color: #0f172a;
+          }
+          .footer {
+            margin-top: 40px;
+            padding-top: 16px;
+            border-top: 1px solid #cbd5e1;
+            display: flex;
+            justify-content: space-between;
+            font-size: 12px;
+            color: #475569;
+          }
+          .signature {
+            text-align: right;
+          }
+          .sig-line {
+            margin-top: 28px;
+            border-top: 1px solid #334155;
+            width: 220px;
+            padding-top: 4px;
+          }
+        </style>
+      </head>
+      <body>
+        <div class="header">
+          <div class="brand">Med<span>AI</span> — Дијагностички систем</div>
+          <div class="meta">
+            <div><strong>Студија ID:</strong> ${studyId}</div>
+            <div><strong>Датум:</strong> ${today}</div>
+          </div>
+        </div>
+
+        <div class="summary-box">
+          ${previewUrl ? `
+            <div class="img-wrap">
+              <div class="img-inner">
+                <img class="base" src="${previewUrl}" />
+                ${maskUrl && showMask ? `<img class="mask" src="${maskUrl}" style="opacity:${maskOpacity / 100}" />` : ''}
+              </div>
+            </div>
+          ` : ''}
+          <div class="metrics">
+            <p><strong>Ориентирна категорија:</strong> ${biradsCode}</p>
+            <p><strong>Димензии на регија:</strong> ${dimensions}</p>
+            <p><strong>Зафатена површина:</strong> ${(analysisResult?.mask_coverage_pct || 0).toFixed(1)}%</p>
+            <p><strong>GDPR статус:</strong> ${anonymizeHeader ? 'Анонимизирана снимка' : 'Стандарден приказ'}</p>
+          </div>
+        </div>
+
+        <div class="report-body">${escapedReport}</div>
+
+        <div class="footer">
+          <div>Генерирано со помош на MedAI. Потребна е верификација од лекар специјалист.</div>
+          <div class="signature">
+            <div class="sig-line">Потпис и печат на лекар специјалист</div>
+          </div>
+        </div>
+
+        <script>
+          window.onload = function() {
+            setTimeout(function() {
+              window.print();
+              window.close();
+            }, 300);
+          };
+        </script>
+      </body>
+      </html>
+    `);
+    printWindow.document.close();
   };
 
   const badge = analysisResult
     ? CLASS_BADGES[analysisResult.classification] || CLASS_BADGES.benign
     : null;
+
+  const probs = analysisResult?.probabilities || {};
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-800 flex flex-col font-sans">
@@ -188,7 +375,9 @@ export default function App() {
         <div className="flex items-center gap-2.5">
           <Activity className="w-5 h-5 text-blue-600" />
           <span className="font-semibold text-lg text-slate-900">MedAI</span>
-          <span className="text-xs text-slate-500 hidden sm:inline"></span>
+          <span className="text-xs bg-blue-50 text-blue-700 border border-blue-200 px-2 py-0.5 rounded-full hidden sm:inline">
+            AI Радиолошки асистент
+          </span>
         </div>
 
         <span className="text-xs text-slate-500">
@@ -216,6 +405,17 @@ export default function App() {
               </p>
             </label>
 
+            <label className="mt-2.5 flex items-center gap-2 text-xs text-slate-600 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={anonymizeHeader}
+                onChange={(e) => setAnonymizeHeader(e.target.checked)}
+                className="accent-blue-600 rounded"
+              />
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+              <span>GDPR анонимизација на заглавие</span>
+            </label>
+
             <button
               onClick={handleAnalyzeImage}
               disabled={!selectedFile || isAnalyzing}
@@ -233,19 +433,58 @@ export default function App() {
 
           {analysisResult && (
             <div className="border-t border-slate-200 pt-4 space-y-3">
-              <h3 className="text-xs font-semibold text-slate-500 uppercase">
-                Резултат
-              </h3>
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-semibold text-slate-500 uppercase">
+                  Резултат
+                </h3>
+                {analysisResult.birads?.code && (
+                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-slate-800 text-white">
+                    {analysisResult.birads.code}
+                  </span>
+                )}
+              </div>
 
               <div className={`p-2.5 rounded-md border text-xs font-medium ${badge.color}`}>
                 {badge.label}
               </div>
 
-              <div className="text-xs flex justify-between py-1 border-b border-slate-100">
-                <span className="text-slate-500">Доверба:</span>
-                <span className="font-semibold text-slate-800">
-                  {Math.round(analysisResult.confidence * 100)}%
+              <div className="space-y-1.5 bg-slate-50 p-2.5 rounded-md border border-slate-200">
+                <span className="text-[11px] font-semibold text-slate-500 block">
+                  Распределба на веројатности:
                 </span>
+                {[
+                  { key: 'benign', name: 'Бенигно', bar: 'bg-amber-500' },
+                  { key: 'malignant', name: 'Малигно', bar: 'bg-red-500' },
+                  { key: 'normal', name: 'Уредно', bar: 'bg-emerald-500' }
+                ].map((item) => {
+                  const pct = Math.round((probs[item.key] || 0) * 100);
+                  return (
+                    <div key={item.key} className="text-[11px]">
+                      <div className="flex justify-between text-slate-700 mb-0.5">
+                        <span>{item.name}</span>
+                        <span className="font-semibold">{pct}%</span>
+                      </div>
+                      <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
+                        <div className={`h-full ${item.bar}`} style={{ width: `${pct}%` }} />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="text-xs space-y-1 py-1.5 border-y border-slate-100">
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Димензии:</span>
+                  <span className="font-medium text-slate-800">
+                    {analysisResult.lesion_dimensions}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Површина на маска:</span>
+                  <span className="font-medium text-slate-800">
+                    {(analysisResult.mask_coverage_pct || 0).toFixed(1)}%
+                  </span>
+                </div>
               </div>
 
               <div>
@@ -280,7 +519,7 @@ export default function App() {
 
             <div className="relative bg-slate-900 rounded-md overflow-hidden flex items-center justify-center h-[260px]">
               {analysisResult && (
-                <span className="absolute top-2 left-2 z-10 text-[11px] font-mono text-slate-300 bg-black/50 px-1.5 py-0.5 rounded">
+                <span className="absolute top-2 left-2 z-10 text-[11px] font-mono text-slate-300 bg-black/60 px-1.5 py-0.5 rounded">
                   {analysisResult.study_id}
                 </span>
               )}
@@ -312,19 +551,21 @@ export default function App() {
                   style={{ transform: `scale(${zoom})` }}
                   className="relative w-full h-full flex items-center justify-center transition-transform duration-150"
                 >
-                  <img
-                    src={previewUrl}
-                    alt="Ultrasound"
-                    className="max-h-[245px] max-w-full object-contain select-none"
-                  />
-                  {showMask && maskUrl && (
+                  <div className="relative inline-flex items-center justify-center">
                     <img
-                      src={maskUrl}
-                      alt="Segmentation Mask"
-                      style={{ opacity: maskOpacity / 100 }}
-                      className="absolute max-h-[245px] max-w-full object-contain pointer-events-none"
+                      src={previewUrl}
+                      alt="Ultrasound"
+                      className="max-h-[245px] max-w-full block select-none"
                     />
-                  )}
+                    {showMask && maskUrl && (
+                      <img
+                        src={maskUrl}
+                        alt="Segmentation Mask"
+                        style={{ opacity: maskOpacity / 100 }}
+                        className="absolute inset-0 w-full h-full object-fill pointer-events-none"
+                      />
+                    )}
+                  </div>
                 </div>
               ) : (
                 <p className="text-xs text-slate-400">Нема прикачена слика</p>
@@ -438,10 +679,6 @@ export default function App() {
             placeholder="МЕДИЦИНСКИ ИЗВЕШТАЈ"
             className="w-full flex-1 min-h-[420px] bg-slate-50/40 border border-slate-300 focus:border-blue-500 focus:bg-white rounded-md p-4 text-[14px] font-sans text-slate-800 leading-7 tracking-normal resize-none focus:outline-none"
           />
-
-          <div className="hidden print:block print-report whitespace-pre-wrap font-sans text-sm text-black leading-7 p-8">
-            {finalReport}
-          </div>
 
           <p className="mt-2.5 text-[11px] text-slate-500 flex items-center gap-1.5">
             <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
