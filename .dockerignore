@@ -1,10 +1,5 @@
 .git
-.gitignore
-.env
-**/.env
-**/__pycache__
-**/*.pyc
-venv/
-**/venv/
+.stack-data
 frontend/node_modules
-frontend/dist
+__pycache__
+*.pyc
