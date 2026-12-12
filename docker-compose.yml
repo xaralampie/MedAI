@@ -1,8 +1,8 @@
 services:
   medai:
     build: .
-    ports:
-      - "8000:8000"
+    cpus: 2
+    mem_limit: 2g
     environment:
       - LITELLM_BASE_URL=${LITELLM_BASE_URL}
       - LITELLM_API_KEY=${LITELLM_API_KEY}
