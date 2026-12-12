@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 attrs==25.4.0
 autocommand==2.2.2
 babel==2.17.0
@@ -48,3 +49,13 @@ urllib3==2.6.3
 wcwidth==0.2.14
 wheel==0.46.3
 zipp==3.23.0
+=======
+fastapi==0.128.0
+uvicorn==0.40.0
+python-multipart==0.0.20
+python-dotenv==1.2.1
+openai==2.14.0
+numpy==2.2.6
+Pillow==12.1.1
+onnxruntime==1.23.2
+>>>>>>> d9f705f84457e54bcdc4314e5d7c667900336f35
