@@ -43,7 +43,6 @@ export default function App() {
   const [zoom, setZoom] = useState(1);
 
   const apiBase = window.location.port === '5173' ? 'http://127.0.0.1:8000' : '';
-
   const handleFileChange = (e) => {
     const file = e.target.files[0];
     if (!file) return;

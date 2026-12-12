@@ -3,7 +3,6 @@ import uuid
 import shutil
 from pathlib import Path
 from fastapi import FastAPI, UploadFile, File, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
@@ -11,6 +10,8 @@ from pydantic import BaseModel
 from backend.ai_bridge import analyze_ultrasound, transcribe_audio, generate_final_report
 
 app = FastAPI(title="MedAI Ultrasound API")
+
+from fastapi.middleware.cors import CORSMiddleware
 
 app.add_middleware(
     CORSMiddleware,

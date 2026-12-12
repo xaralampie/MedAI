@@ -1,5 +1,5 @@
+import io
 import base64
-from pathlib import Path
 import numpy as np
 from PIL import Image
 import onnxruntime as ort
@@ -43,9 +43,9 @@ def predict_ultrasound(
     mask_uint8 = (mask_prob > 0.5).astype(np.uint8) * 255
 
     mask_img = Image.fromarray(mask_uint8, mode="L")
-    mask_tmp = Path("/tmp/medai_mask.png")
-    mask_img.save(mask_tmp)
-    mask_b64 = base64.b64encode(mask_tmp.read_bytes()).decode("utf-8")
+    buf = io.BytesIO()
+    mask_img.save(buf, format="PNG")
+    mask_b64 = base64.b64encode(buf.getvalue()).decode("utf-8")
 
     coverage_pct = float(np.mean(mask_prob > 0.5) * 100.0)
     initial_report = (
