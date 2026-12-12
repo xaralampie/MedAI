@@ -63,8 +63,11 @@ async def api_transcribe(audio: UploadFile = File(...)):
         with open(temp_path, "wb") as buffer:
             shutil.copyfileobj(audio.file, buffer)
 
-        text = transcribe_audio(str(temp_path))
-        return {"transcript": text}
+        try:
+            text = transcribe_audio(str(temp_path))
+            return {"transcript": text}
+        except RuntimeError as e:
+            raise HTTPException(status_code=502, detail=str(e))
     finally:
         if temp_path.exists():
             temp_path.unlink()

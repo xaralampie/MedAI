@@ -87,7 +87,7 @@ def transcribe_audio(audio_path: str) -> str:
             )
             return transcript.text
     except Exception as e:
-        return f"[Тест транскрипција]: Пациентката пријавува палпабилна промена во лева дојка. ({str(e)})"
+            raise RuntimeError(f"Транскрипцијата не успеа: {str(e)}")
 
 
 def generate_final_report(data: dict) -> str:
