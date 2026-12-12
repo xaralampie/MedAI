@@ -23,15 +23,13 @@ def _softmax(x: np.ndarray) -> np.ndarray:
 
 
 def _estimate_birads(label: str, confidence: float) -> dict:
-    if label == "normal":
-        return {"code": "BI-RADS 1", "description": "Негативен / уреден ултразвучен наод"}
-    if label == "benign":
-        if confidence >= 0.80:
-            return {"code": "BI-RADS 2", "description": "Бениген наод (рутинско следење)"}
-        return {"code": "BI-RADS 3", "description": "Веројатно бениген наод (краткорочна контрола за 6 месеци)"}
-    if confidence >= 0.85:
-        return {"code": "BI-RADS 5", "description": "Високо суспектен наод за малигнитет (потребна биопсија)"}
-    return {"code": "BI-RADS 4", "description": "Суспектен наод (се препорачува хистопатолошка верификација)"}
+    return {
+        "code": None,
+        "description": (
+            "Официјална BI-RADS категорија не е одредена. "
+            "Потребна е процена од лекар специјалист."
+        )
+    }
 
 
 def predict_ultrasound(
@@ -82,9 +80,11 @@ def predict_ultrasound(
     birads = _estimate_birads(label, confidence)
 
     initial_report = (
-        f"Почетен нацрт од ултразвучна слика: предвидена класа '{label}' "
-        f"(доверба {confidence:.1%}), проценета површина на маска {coverage_pct:.1f}%, "
-        f"димензии {lesion_dimensions}, ориентирна категорија {birads['code']}."
+        f"AI анализа на ултразвучна слика: предвидена класа '{label}' "
+        f"(проценета доверба {confidence:.1%}). "
+        f"Проценета површина на сегментираната регија: {coverage_pct:.1f}%. "
+        f"Проценети димензии: {lesion_dimensions}. "
+        "BI-RADS категорија не е одредена од AI моделот."
     )
 
     return {
