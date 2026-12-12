@@ -1,0 +1,77 @@
+import os
+from dotenv import load_dotenv
+from openai import OpenAI
+
+load_dotenv()
+
+llm_client = OpenAI(
+    base_url=os.getenv("LITELLM_BASE_URL"),
+    api_key=os.getenv("LITELLM_API_KEY")
+)
+
+
+def analyze_ultrasound(image_path: str, static_dir: str, study_id: str) -> dict:
+    # Тест-одговор за локален развој (колегата тука ќе го поврзе AmmarHannun/breast-ultrasound-models)
+    classification = "malignant"
+    confidence = 0.89
+    mask_url = ""
+
+    initial_draft = (
+        f"Почетен AI нацрт (Студија {study_id}): На ултразвучната снимка на дојка е детектиран "
+        f"наод класифициран како '{classification}' со проценета доверба од {int(confidence * 100)}%. "
+        f"Потребна е клиничка корелација и дополнителни белешки од лекар."
+    )
+
+    return {
+        "study_id": study_id,
+        "classification": classification,
+        "confidence": confidence,
+        "mask_url": mask_url,
+        "initial_draft": initial_draft
+    }
+
+
+def transcribe_audio(audio_path: str) -> str:
+    try:
+        with open(audio_path, "rb") as audio_file:
+            transcript = llm_client.audio.transcriptions.create(
+                model=os.getenv("WHISPER_MODEL", "whisper"),
+                file=audio_file
+            )
+            return transcript.text
+    except Exception as e:
+        return f"[Тест транскрипција]: Пациентката пријавува палпабилна промена во лева дојка. ({str(e)})"
+
+
+def generate_final_report(data: dict) -> str:
+    model_name = os.getenv("QWEN_MODEL") or os.getenv("MODEL_NAME", "qwen4-8")
+    prompt = f"""
+Ти си медицински AI асистент. Врз основа на наодот од ултразвук на дојка и белешките од докторот, состави јасен, структуриран медицински извештај на македонски јазик.
+
+Податоци:
+- Студија ID: {data.get('study_id')}
+- Класификација од модел: {data.get('classification')} (доверба: {data.get('confidence')})
+- Почетен нацрт: {data.get('initial_draft')}
+- Дополнителни клинички белешки од доктор: {data.get('doctor_notes') or 'Нема дополнителни белешки.'}
+
+Структурирај го извештајот со следните секции:
+1. КЛИНИЧКИ ПОДАТОЦИ И АНАМНЕЗА
+2. УЛТРАЗВУЧЕН НАОД
+3. ЗАКЛУЧОК И ПРЕПОРАКИ
+4. НАПОМЕНА (наведи дека ова е AI-помошен нацрт што подлежи на верификација од лекар специјалист).
+
+Не измислувај нови мерења или дијагнози што не се наведени погоре.
+"""
+    try:
+        response = llm_client.chat.completions.create(
+            model=model_name,
+            messages=[{"role": "user", "content": prompt}]
+        )
+        return response.choices[0].message.content
+    except Exception as e:
+        return (
+            f"1. КЛИНИЧКИ ПОДАТОЦИ:\n{data.get('doctor_notes') or 'Нема внесени белешки.'}\n\n"
+            f"2. УЛТРАЗВУЧЕН НАОД:\n{data.get('initial_draft')}\n\n"
+            f"3. ЗАКЛУЧОК:\nКласификација: {data.get('classification')}. Се препорачува специјалистичка евалуација.\n\n"
+            f"4. НАПОМЕНА:\nИстражувачки AI прототип (LLM fallback: {str(e)})."
+        )
