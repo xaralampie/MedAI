@@ -1,6 +1,10 @@
 import os
+import base64
+from pathlib import Path
 from dotenv import load_dotenv
 from openai import OpenAI
+
+from src.vision import predict_ultrasound
 
 load_dotenv()
 
@@ -11,10 +15,18 @@ llm_client = OpenAI(
 
 
 def analyze_ultrasound(image_path: str, static_dir: str, study_id: str) -> dict:
-    # Тест-одговор за локален развој (колегата тука ќе го поврзе AmmarHannun/breast-ultrasound-models)
-    classification = "malignant"
-    confidence = 0.89
+    res = predict_ultrasound(image_path)
+
     mask_url = ""
+    if res.get("mask_base64"):
+        mask_filename = f"{study_id}_mask.png"
+        mask_path = Path(static_dir) / mask_filename
+        mask_path.write_bytes(base64.b64decode(res["mask_base64"]))
+        mask_url = f"/static/{mask_filename}"
+
+    classification = res["label"]
+    confidence = float(res["confidence"])
+    coverage_pct = float(res.get("mask_coverage_pct", 0.0))
 
     initial_draft = (
         f"Почетен AI нацрт (Студија {study_id}): На ултразвучната снимка на дојка е детектиран "
