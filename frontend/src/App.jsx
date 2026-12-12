@@ -43,6 +43,7 @@ export default function App() {
   const [zoom, setZoom] = useState(1);
 
   const apiBase = window.location.port === '5173' ? 'http://127.0.0.1:8000' : '';
+
   const handleFileChange = (e) => {
     const file = e.target.files[0];
     if (!file) return;
@@ -69,7 +70,6 @@ export default function App() {
       const data = await res.json();
 
       setAnalysisResult(data);
-      //if (data.original_image_url) setPreviewUrl(`${apiBase}${data.original_image_url}`);
       if (data.mask_url) setMaskUrl(`${apiBase}${data.mask_url}`);
     } catch (err) {
       alert(err.message);
@@ -184,7 +184,6 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-800 flex flex-col font-sans">
-      
       <header className="bg-white border-b border-slate-200 px-6 py-3 flex items-center justify-between">
         <div className="flex items-center gap-2.5">
           <Activity className="w-5 h-5 text-blue-600" />
@@ -197,13 +196,11 @@ export default function App() {
         </span>
       </header>
 
-      
       <main className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-5 p-5 max-w-7xl w-full mx-auto">
-
         <section className="lg:col-span-3 bg-white border border-slate-200 rounded-lg p-4 flex flex-col gap-4">
           <div>
             <h2 className="text-sm font-semibold text-slate-700 mb-3">
-1. Ултразвучна снимка
+              1. Ултразвучна снимка
             </h2>
 
             <label className="block border border-dashed border-slate-300 hover:border-blue-500 rounded-lg p-4 text-center cursor-pointer bg-slate-50">
@@ -354,7 +351,7 @@ export default function App() {
           <div className="border-t border-slate-200 pt-3 flex-1 flex flex-col">
             <div className="flex items-center justify-between mb-2">
               <h3 className="text-sm font-semibold text-slate-700">
-2. Белешки од доктор
+                2. Белешки од доктор
               </h3>
 
               {!isRecording ? (
@@ -380,7 +377,7 @@ export default function App() {
               value={doctorNotes}
               onChange={(e) => setDoctorNotes(e.target.value)}
               placeholder="Внесете клинички белешки или користете гласовен внес..."
-              className="w-full flex-1 min-h-[110px] bg-white border border-slate-300 focus:border-blue-500 rounded-md p-2.5 text-xs text-slate-800 leading-relaxed resize-none focus:outline-none"
+              className="w-full flex-1 min-h-[110px] bg-white border border-slate-300 focus:border-blue-500 rounded-md p-2.5 text-xs font-sans text-slate-800 leading-relaxed resize-none focus:outline-none"
             />
 
             <button
@@ -438,11 +435,11 @@ export default function App() {
           <textarea
             value={finalReport}
             onChange={(e) => setFinalReport(e.target.value)}
-            placeholder={`МЕДИЦИНСКИ УЛТРАЗВУЧЕН ИЗВЕШТАЈ\nДатум: ${new Date().toLocaleDateString('mk-MK')}.\n\n`}
-            className="w-full flex-1 min-h-[420px] bg-slate-50/40 border border-slate-300 focus:border-blue-500 focus:bg-white rounded-md p-4 text-sm font-serif text-slate-800 leading-relaxed resize-none focus:outline-none"
+            placeholder="МЕДИЦИНСКИ ИЗВЕШТАЈ"
+            className="w-full flex-1 min-h-[420px] bg-slate-50/40 border border-slate-300 focus:border-blue-500 focus:bg-white rounded-md p-4 text-[14px] font-sans text-slate-800 leading-7 tracking-normal resize-none focus:outline-none"
           />
 
-          <div className="hidden print:block print-report whitespace-pre-wrap font-serif text-sm text-black leading-relaxed p-8">
+          <div className="hidden print:block print-report whitespace-pre-wrap font-sans text-sm text-black leading-7 p-8">
             {finalReport}
           </div>
 
