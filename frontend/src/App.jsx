@@ -2,7 +2,7 @@ import React, { useState, useRef } from 'react';
 import {
   Upload, Activity, FileText, Layers, Eye, EyeOff,
   AlertTriangle, Mic, Square, ZoomIn, ZoomOut, RotateCcw,
-  Download, Sparkles, Sliders, Copy, Check, Loader2
+  Download, Sparkles, Sliders, Copy, Check, Loader2, Printer
 } from 'lucide-react';
 
 const CLASS_BADGES = {
@@ -42,7 +42,7 @@ export default function App() {
   const [maskOpacity, setMaskOpacity] = useState(65);
   const [zoom, setZoom] = useState(1);
 
-  const apiBase = '';
+  const apiBase = window.location.port === '5173' ? 'http://127.0.0.1:8000' : '';
 
   const handleFileChange = (e) => {
     const file = e.target.files[0];
@@ -70,7 +70,7 @@ export default function App() {
       const data = await res.json();
 
       setAnalysisResult(data);
-      if (data.original_image_url) setPreviewUrl(`${apiBase}${data.original_image_url}`);
+      //if (data.original_image_url) setPreviewUrl(`${apiBase}${data.original_image_url}`);
       if (data.mask_url) setMaskUrl(`${apiBase}${data.mask_url}`);
     } catch (err) {
       alert(err.message);
@@ -174,6 +174,11 @@ export default function App() {
     link.click();
   };
 
+  const handlePrintPdf = () => {
+    if (!finalReport) return;
+    window.print();
+  };
+
   const badge = analysisResult
     ? CLASS_BADGES[analysisResult.classification] || CLASS_BADGES.benign
     : null;
@@ -189,7 +194,7 @@ export default function App() {
         </div>
 
         <span className="text-xs text-slate-500">
-          AI-помошен нацрт • Потребна е лекарска верификација
+          • Потребна е лекарска верификација
         </span>
       </header>
 
@@ -199,7 +204,7 @@ export default function App() {
         <section className="lg:col-span-3 bg-white border border-slate-200 rounded-lg p-4 flex flex-col gap-4">
           <div>
             <h2 className="text-sm font-semibold text-slate-700 mb-3">
-              1. Ултразвучна снимка
+1. Ултразвучна снимка
             </h2>
 
             <label className="block border border-dashed border-slate-300 hover:border-blue-500 rounded-lg p-4 text-center cursor-pointer bg-slate-50">
@@ -225,7 +230,7 @@ export default function App() {
                   <Loader2 className="w-4 h-4 animate-spin" /> Анализирање...
                 </>
               ) : (
-                'Анализирај снимка'
+                'Анализирај'
               )}
             </button>
           </div>
@@ -350,7 +355,7 @@ export default function App() {
           <div className="border-t border-slate-200 pt-3 flex-1 flex flex-col">
             <div className="flex items-center justify-between mb-2">
               <h3 className="text-sm font-semibold text-slate-700">
-                2. Белешки од доктор
+2. Белешки од доктор
               </h3>
 
               {!isRecording ? (
@@ -420,15 +425,27 @@ export default function App() {
               >
                 <Download className="w-3.5 h-3.5" /> Симни
               </button>
+
+              <button
+                onClick={handlePrintPdf}
+                disabled={!finalReport}
+                className="text-xs border border-blue-200 bg-blue-50 hover:bg-blue-100 disabled:opacity-40 text-blue-700 px-2.5 py-1 rounded flex items-center gap-1 font-medium"
+              >
+                <Printer className="w-3.5 h-3.5" /> PDF
+              </button>
             </div>
           </div>
 
           <textarea
             value={finalReport}
             onChange={(e) => setFinalReport(e.target.value)}
-            placeholder="Тука ќе се прикаже генерираниот извештај. Можете директно да го уредите текстот..."
-            className="w-full flex-1 min-h-[420px] bg-slate-50 border border-slate-300 focus:border-blue-500 focus:bg-white rounded-md p-3 text-xs text-slate-800 leading-relaxed resize-none focus:outline-none"
+            placeholder={`МЕДИЦИНСКИ УЛТРАЗВУЧЕН ИЗВЕШТАЈ\nДатум: ${new Date().toLocaleDateString('mk-MK')}.\n\n`}
+            className="w-full flex-1 min-h-[420px] bg-slate-50/40 border border-slate-300 focus:border-blue-500 focus:bg-white rounded-md p-4 text-sm font-serif text-slate-800 leading-relaxed resize-none focus:outline-none"
           />
+
+          <div className="hidden print:block print-report whitespace-pre-wrap font-serif text-sm text-black leading-relaxed p-8">
+            {finalReport}
+          </div>
 
           <p className="mt-2.5 text-[11px] text-slate-500 flex items-center gap-1.5">
             <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />

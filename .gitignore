@@ -1,5 +1,6 @@
 .env
 venv/
+.venv/
 .stack-data/
 __pycache__/
 *.pyc
