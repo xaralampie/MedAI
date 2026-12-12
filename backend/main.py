@@ -75,9 +75,9 @@ async def api_generate_report(payload: ReportRequest):
     return {"final_report": final_text}
 
 
-FRONTEND_DIST = BASE_DIR.parent / "medai-frontend" / "dist"
+FRONTEND_DIST = BASE_DIR.parent / "frontend" / "dist"
 if not FRONTEND_DIST.exists():
-    FRONTEND_DIST = BASE_DIR / "dist"
+    FRONTEND_DIST = BASE_DIR.parent / "medai-frontend" / "dist"
 
 if FRONTEND_DIST.exists():
     app.mount("/assets", StaticFiles(directory=str(FRONTEND_DIST / "assets")), name="assets")
