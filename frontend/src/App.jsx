@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import {
   Upload, Activity, FileText, Layers, Eye, EyeOff,
   AlertTriangle, Mic, Square, ZoomIn, ZoomOut, RotateCcw,
-  Download, Sparkles, Sliders, Copy, Check, Loader2, Printer, ShieldCheck
+  Download, Sparkles, Sliders, Copy, Check, Loader2, Printer, ShieldCheck, Crosshair
 } from 'lucide-react';
 
 const CLASS_BADGES = {
@@ -29,6 +29,8 @@ export default function App() {
 
   const [analysisResult, setAnalysisResult] = useState(null);
   const [xaiMetrics, setXaiMetrics] = useState(null);
+  const [caliperBox, setCaliperBox] = useState(null);
+  const [showCaliper, setShowCaliper] = useState(true);
 
   const [doctorNotes, setDoctorNotes] = useState('');
   const [isRecording, setIsRecording] = useState(false);
@@ -44,11 +46,18 @@ export default function App() {
   const [maskOpacity, setMaskOpacity] = useState(70);
   const [zoom, setZoom] = useState(1);
 
+  const cachedImageRef = useRef({ key: '', dataUrl: '' });
+
   const apiBase = window.location.port === '5173' ? 'http://127.0.0.1:8000' : '';
+
+  useEffect(() => {
+    cachedImageRef.current = { key: '', dataUrl: '' };
+  }, [previewUrl, maskUrl, showMask, maskOpacity, showCaliper, caliperBox]);
 
   useEffect(() => {
     if (!analysisResult || !maskUrl) {
       setXaiMetrics(null);
+      setCaliperBox(null);
       return;
     }
 
@@ -104,6 +113,7 @@ export default function App() {
       const coverage = (analysisResult.mask_coverage_pct || 0).toFixed(1);
 
       if (cls === 'normal' || area < 15) {
+        setCaliperBox(null);
         setXaiMetrics([
           {
             title: 'Хомогена ехоструктура',
@@ -128,6 +138,20 @@ export default function App() {
       const bboxH = Math.max(1, maxY - minY + 1);
       const aspectRatio = bboxH / bboxW;
       const circularity = perimeter > 0 ? (4 * Math.PI * area) / (perimeter * perimeter) : 0.5;
+
+      const clampedMinX = Math.max(2, (minX / w) * 100);
+      const clampedMaxX = Math.min(98, ((maxX + 1) / w) * 100);
+      const clampedMinY = Math.max(2, (minY / h) * 100);
+      const clampedMaxY = Math.min(98, ((maxY + 1) / h) * 100);
+
+      setCaliperBox({
+        minXPct: clampedMinX,
+        maxXPct: clampedMaxX,
+        minYPct: clampedMinY,
+        maxYPct: clampedMaxY,
+        midXPct: (clampedMinX + clampedMaxX) / 2,
+        midYPct: (clampedMinY + clampedMaxY) / 2
+      });
 
       const isIrregular = circularity < 0.52 || cls === 'malignant';
       const isTallerThanWide = aspectRatio >= 0.98;
@@ -192,6 +216,7 @@ export default function App() {
     setMaskUrl('');
     setAnalysisResult(null);
     setXaiMetrics(null);
+    setCaliperBox(null);
     setFinalReport('');
     setZoom(1);
   };
@@ -273,6 +298,42 @@ export default function App() {
     }
   };
 
+  const getMkbInfo = (cls) => {
+    const mkbMap = {
+      malignant: {
+        code: 'N63 / D48.6',
+        desc: 'Неспецифицирана грутка во дојка / Неоплазма со несигурно однесување (Суспектен малигнитет)'
+      },
+      benign: {
+        code: 'N60.2 / D24',
+        desc: 'Фиброаденоза на дојка / Бенигна неоплазма на дојка'
+      },
+      normal: {
+        code: 'Z01.8',
+        desc: 'Друг специфициран специјален преглед (Уреден ултразвучен наод)'
+      }
+    };
+    return mkbMap[cls] || {
+      code: 'N64.9',
+      desc: 'Нарушување на дојка, неспецифицирано'
+    };
+  };
+
+  const getRecommendationText = (cls) => {
+    const clinicalRecommendations = {
+      malignant:
+        'Индицирана е коре-иглена биопсија (Core Needle Biopsy - CNB) под ултразвучна контрола за хистопатолошка верификација и понатамошна евалуација од онколошки конзилиум.',
+      benign:
+        'Се препорачува контролен ултразвучен преглед за 6 месеци заради следење на морфолошката стабилност на промената.',
+      normal:
+        'Уреден ултрасонографски наод. Се препорачува редовна годишна скрининг контрола согласно возраста.'
+    };
+    return (
+      clinicalRecommendations[cls] ||
+      'Потребна е корелација со клиничкиот преглед и дополнителна дијагностика по проценка на радиолог.'
+    );
+  };
+
   const formatClinicalReport = (aiGeneratedText, analysis) => {
     const cleanAiText = (aiGeneratedText || '').trim();
     if (
@@ -287,30 +348,13 @@ export default function App() {
     const biradsLabel = analysis?.birads?.label || '';
     const dimensions = analysis?.lesion_dimensions || 'Не се дефинирани';
     const coverage = (analysis?.mask_coverage_pct || 0).toFixed(1);
-
-    const clinicalRecommendations = {
-      malignant:
-        'Индицирана е коре-иглена биопсија (Core Needle Biopsy - CNB) под ултразвучна контрола за хистопатолошка верификација и понатамошна евалуација од онколошки конзилиум.',
-      benign:
-        'Се препорачува контролен ултразвучен преглед за 6 месеци заради следење на морфолошката стабилност на промената.',
-      normal:
-        'Уреден ултрасонографски наод. Се препорачува редовна годишна скрининг контрола согласно возраста.'
-    };
-
-    const mkbCodes = {
-      malignant: 'N63 / D48.6',
-      benign: 'N60.2 / D24',
-      normal: 'Z01.8'
-    };
-
-    const recommendation =
-      clinicalRecommendations[analysis?.classification] ||
-      'Потребна е корелација со клиничкиот преглед и дополнителна дијагностика по проценка на радиолог.';
-    const mkbCode = mkbCodes[analysis?.classification] || 'N64.9';
+    const mkb = getMkbInfo(analysis?.classification);
+    const recommendation = getRecommendationText(analysis?.classification);
 
     const findingBody = (cleanAiText || analysis?.initial_draft || '').trim();
-    const notesBlock = doctorNotes.trim()
-      ? `\n\nКлиничка опсервација на радиологот:\n${doctorNotes.trim()}`
+    const trimmedNotes = (doctorNotes || '').trim();
+    const notesBlock = trimmedNotes
+      ? `\n\nКлиничка опсервација на радиологот:\n${trimmedNotes}`
       : '';
 
     return [
@@ -324,7 +368,7 @@ export default function App() {
       `Димензии на лезијата: ${dimensions} (сегментирана површина: ${coverage}%).`,
       ``,
       `Заклучок (ACR BI-RADS):`,
-      `${biradsCode}${biradsLabel ? ` (${biradsLabel})` : ''} — МКБ-10: ${mkbCode}.`,
+      `${biradsCode}${biradsLabel ? ` (${biradsLabel})` : ''} — МКБ-10: ${mkb.code}.`,
       ``,
       `Препорака:`,
       `${recommendation}`
@@ -333,30 +377,45 @@ export default function App() {
 
   const handleGenerateFinalReport = async () => {
     if (!analysisResult) return;
+
+    const instantDraft = formatClinicalReport('', analysisResult);
+    setFinalReport(instantDraft);
+
+    const hasDoctorNotes = Boolean((doctorNotes || '').trim());
+    if (!hasDoctorNotes) {
+      return;
+    }
+
     setIsGenerating(true);
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 6000);
+
     try {
       const res = await fetch(`${apiBase}/api/generate-report`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
         body: JSON.stringify({
           study_id: analysisResult.study_id,
           classification: analysisResult.classification,
           confidence: analysisResult.confidence,
           initial_draft: analysisResult.initial_draft,
-          doctor_notes: doctorNotes,
+          doctor_notes: doctorNotes.trim(),
           lesion_dimensions: analysisResult.lesion_dimensions || null,
           mask_coverage_pct: analysisResult.mask_coverage_pct || 0,
           birads: analysisResult.birads || null,
           xai_metrics: xaiMetrics || []
         })
       });
-      if (!res.ok) throw new Error('Грешка при генерирање на конечниот извештај.');
-      const data = await res.json();
-
-      const professionalReport = formatClinicalReport(data.final_report, analysisResult);
-      setFinalReport(professionalReport);
-    } catch (err) {
-      alert(err.message);
+      clearTimeout(timeoutId);
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.final_report) {
+          setFinalReport(formatClinicalReport(data.final_report, analysisResult));
+        }
+      }
+    } catch {
+      clearTimeout(timeoutId);
     } finally {
       setIsGenerating(false);
     }
@@ -372,17 +431,101 @@ export default function App() {
   const handleDownloadReport = () => {
     if (!finalReport) return;
     const blob = new Blob([finalReport], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.href = URL.createObjectURL(blob);
+    link.href = url;
     link.download = `${analysisResult?.study_id || 'MedAI'}_Izvestaj.txt`;
+    document.body.appendChild(link);
     link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 500);
+  };
+
+  const drawCaliperOnCanvas = (ctx, w, h) => {
+    if (!showCaliper || !caliperBox) return;
+
+    const x1 = (caliperBox.minXPct / 100) * w;
+    const x2 = (caliperBox.maxXPct / 100) * w;
+    const y1 = (caliperBox.minYPct / 100) * h;
+    const y2 = (caliperBox.maxYPct / 100) * h;
+    const mx = (caliperBox.midXPct / 100) * w;
+    const my = (caliperBox.midYPct / 100) * h;
+
+    ctx.save();
+    ctx.strokeStyle = '#facc15';
+    ctx.lineWidth = Math.max(1.5, w * 0.004);
+    ctx.setLineDash([4, 3]);
+
+    ctx.beginPath();
+    ctx.moveTo(x1, my);
+    ctx.lineTo(x2, my);
+    ctx.moveTo(mx, y1);
+    ctx.lineTo(mx, y2);
+    ctx.stroke();
+
+    ctx.setLineDash([]);
+    const drawPlus = (px, py) => {
+      const r = Math.max(3, w * 0.01);
+      ctx.beginPath();
+      ctx.moveTo(px - r, py);
+      ctx.lineTo(px + r, py);
+      ctx.moveTo(px, py - r);
+      ctx.lineTo(px, py + r);
+      ctx.stroke();
+    };
+    drawPlus(x1, my);
+    drawPlus(x2, my);
+    drawPlus(mx, y1);
+    drawPlus(mx, y2);
+
+    const dimLabel = analysisResult?.lesion_dimensions;
+    if (dimLabel && dimLabel !== 'Нема податок') {
+      const fullLabel = `+ ${dimLabel}`;
+      const fontSize = Math.max(10, Math.round(w * 0.032));
+      ctx.font = `bold ${fontSize}px monospace`;
+      const textWidth = ctx.measureText(fullLabel).width;
+      const padX = 5;
+      const padY = 3;
+      const boxW = Math.min(textWidth + padX * 2, w - 8);
+      const boxH = fontSize + padY * 2;
+      const preferredX = x2 + 4 + boxW <= w - 4 ? x2 + 4 : x1 - boxW - 4;
+      const preferredY = y2 + 4 + boxH <= h - 4 ? y2 + 4 : y1 - boxH - 4;
+      const bx = Math.min(Math.max(4, preferredX), w - boxW - 4);
+      const by = Math.min(Math.max(4, preferredY), h - boxH - 4);
+
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.82)';
+      ctx.fillRect(bx, by, boxW, boxH);
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.75)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(bx, by, boxW, boxH);
+
+      ctx.fillStyle = '#fef08a';
+      ctx.fillText(fullLabel, bx + padX, by + fontSize);
+    }
+
+    ctx.restore();
   };
 
   const getCombinedImageDataUrl = async () => {
     if (!previewUrl) return '';
+    const cacheKey = `${previewUrl}|${maskUrl}|${showMask}|${maskOpacity}|${showCaliper}`;
+    if (cachedImageRef.current.key === cacheKey && cachedImageRef.current.dataUrl) {
+      return cachedImageRef.current.dataUrl;
+    }
+
     return new Promise((resolve) => {
+      let resolved = false;
+      const safeResolve = (val) => {
+        if (!resolved) {
+          resolved = true;
+          if (val) cachedImageRef.current = { key: cacheKey, dataUrl: val };
+          resolve(val);
+        }
+      };
+
+      const fallbackTimer = setTimeout(() => safeResolve(''), 450);
+
       const baseImg = new Image();
-      baseImg.crossOrigin = 'anonymous';
       baseImg.onload = () => {
         const canvas = document.createElement('canvas');
         canvas.width = baseImg.naturalWidth || 320;
@@ -390,331 +533,56 @@ export default function App() {
         const ctx = canvas.getContext('2d');
         ctx.drawImage(baseImg, 0, 0, canvas.width, canvas.height);
 
+        const finalizeCanvas = () => {
+          drawCaliperOnCanvas(ctx, canvas.width, canvas.height);
+          clearTimeout(fallbackTimer);
+          try {
+            safeResolve(canvas.toDataURL('image/png'));
+          } catch {
+            safeResolve('');
+          }
+        };
+
         if (showMask && maskUrl) {
           const maskImg = new Image();
           maskImg.crossOrigin = 'anonymous';
           maskImg.onload = () => {
-            ctx.globalAlpha = maskOpacity / 100;
-            ctx.drawImage(maskImg, 0, 0, canvas.width, canvas.height);
-            ctx.globalAlpha = 1;
             try {
-              resolve(canvas.toDataURL('image/png'));
+              ctx.globalAlpha = maskOpacity / 100;
+              ctx.drawImage(maskImg, 0, 0, canvas.width, canvas.height);
+              ctx.globalAlpha = 1;
             } catch {
-              resolve('');
             }
+            finalizeCanvas();
           };
           maskImg.onerror = () => {
-            try {
-              resolve(canvas.toDataURL('image/png'));
-            } catch {
-              resolve('');
-            }
+            finalizeCanvas();
           };
           maskImg.src = maskUrl;
         } else {
-          try {
-            resolve(canvas.toDataURL('image/png'));
-          } catch {
-            resolve('');
-          }
+          finalizeCanvas();
         }
       };
-      baseImg.onerror = () => resolve('');
+      baseImg.onerror = () => {
+        clearTimeout(fallbackTimer);
+        safeResolve('');
+      };
       baseImg.src = previewUrl;
     });
   };
 
-  const handleDownloadWord = async () => {
-    if (!finalReport) return;
-
+  const buildFzorsmHtml = (combinedImgDataUrl, mode = 'print') => {
     const today = new Date().toLocaleDateString('mk-MK');
     const studyId = analysisResult?.study_id || '';
     const biradsCode = analysisResult?.birads?.code || 'BI-RADS 0';
     const dimensions = analysisResult?.lesion_dimensions || '/';
     const coverage = (analysisResult?.mask_coverage_pct || 0).toFixed(1);
-    const combinedImgDataUrl = await getCombinedImageDataUrl();
-
-    const mkbMap = {
-      malignant: {
-        code: 'N63 / D48.6',
-        desc: 'Неспецифицирана грутка во дојка / Неоплазма со несигурно однесување (Суспектен малигнитет)'
-      },
-      benign: {
-        code: 'N60.2 / D24',
-        desc: 'Фиброаденоза на дојка / Бенигна неоплазма на дојка'
-      },
-      normal: {
-        code: 'Z01.8',
-        desc: 'Друг специфициран специјален преглед (Уреден ултразвучен наод)'
-      }
-    };
-    const mkb = mkbMap[analysisResult?.classification] || {
-      code: 'N64.9',
-      desc: 'Нарушување на дојка, неспецифицирано'
-    };
+    const mkb = getMkbInfo(analysisResult?.classification);
 
     const recommendationMatch = finalReport.match(/Препорака:\s*([\s\S]*)$/);
     const furtherTreatmentText = recommendationMatch
       ? recommendationMatch[1].trim()
-      : 'Потребна е корелација со клиничкиот преглед и контрола по проценка на радиолог.';
-
-    const escapeHtml = (str) =>
-      String(str)
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;');
-
-    const formattedReportHtml = escapeHtml(finalReport).replace(/\n/g, '<br/>');
-
-    const wordHtml = `
-      <html xmlns:o="urn:schemas-microsoft-com:office:office"
-            xmlns:w="urn:schemas-microsoft-com:office:word"
-            xmlns="http://www.w3.org/TR/REC-html40">
-      <head>
-        <meta charset="UTF-8" />
-        <title>ФЗОРСМ Образец СИ - ${escapeHtml(studyId)}</title>
-        <!--[if gte mso 9]>
-        <xml>
-          <w:WordDocument>
-            <w:View>Print</w:View>
-            <w:Zoom>100</w:Zoom>
-            <w:DoNotOptimizeForBrowser/>
-          </w:WordDocument>
-        </xml>
-        <![endif]-->
-        <style>
-          @page Section1 {
-            size: 210mm 297mm;
-            margin: 12mm 12mm 12mm 12mm;
-          }
-          div.Section1 { page: Section1; }
-          body {
-            font-family: Arial, sans-serif;
-            font-size: 9.5pt;
-            color: #000000;
-            line-height: 1.3;
-          }
-          table {
-            width: 100%;
-            border-collapse: collapse;
-            margin-bottom: 6pt;
-            font-size: 9pt;
-          }
-          td, th {
-            border: 1px solid #000000;
-            padding: 3pt 5pt;
-            vertical-align: top;
-          }
-          th {
-            background-color: #f1f5f9;
-            font-weight: bold;
-            text-align: left;
-          }
-          .no-border td {
-            border: none;
-            padding: 2pt 0;
-          }
-          .title-main {
-            font-size: 14pt;
-            font-weight: bold;
-            text-align: center;
-          }
-          .active-proc {
-            background-color: #e2e8f0;
-            font-weight: bold;
-          }
-        </style>
-      </head>
-      <body>
-        <div class="Section1">
-          <table class="no-border" style="margin-bottom:4pt;">
-            <tr>
-              <td style="width:15%; font-weight:bold;">УПАТ БР.</td>
-              <td style="width:35%; border:1px solid #000; padding:2pt 6pt; font-family:monospace;">${escapeHtml(studyId)}</td>
-              <td style="width:50%;"></td>
-            </tr>
-          </table>
-
-          <table>
-            <tr>
-              <td colspan="2"><strong>Здравствена установа:</strong> ЈЗУ / ПЗУ Оддел за дијагностичка радиологија — MedAI Clinical</td>
-            </tr>
-            <tr>
-              <td style="width:50%;"><strong>Место, Општина:</strong> Скопје</td>
-              <td style="width:50%;"><strong>Специјалност:</strong> Радиодијагностика (Ултразвук)</td>
-            </tr>
-          </table>
-
-          <table>
-            <tr>
-              <th colspan="2">ПОДАТОЦИ ЗА ПАЦИЕНТОТ</th>
-            </tr>
-            <tr>
-              <td style="width:50%;"><strong>Име и Презиме:</strong> ${anonymizeHeader ? 'АНОНИМИЗИРАН ПАЦИЕНТ (GDPR)' : '____________________________'}</td>
-              <td style="width:50%;"><strong>ЕЗБО / ЕМБГ:</strong> [ ][ ][ ][ ][ ][ ][ ][ ][ ][ ][ ][ ][ ]</td>
-            </tr>
-            <tr>
-              <td><strong>Датум на раѓање:</strong> [ ][ ].[ ][ ].[ ][ ][ ][ ]</td>
-              <td><strong>Новороденче:</strong> [ ] &nbsp;&nbsp;&nbsp; <strong>Странски осиг.:</strong> [ ]</td>
-            </tr>
-            <tr>
-              <td><strong>Држава на осиг.:</strong> РС Македонија</td>
-              <td><strong>ЕНИС / Бр. на осиг. / пасош:</strong> ____________________</td>
-            </tr>
-          </table>
-
-          <table>
-            <tr>
-              <td style="width:32%; font-weight:bold; font-size:8.5pt; vertical-align:middle;">
-                СПЕЦИЈАЛИСТИЧКИ /<br/>СУПСПЕЦИЈАЛИСТИЧКИ /<br/>ИНТЕРСПЕЦИЈАЛИСТИЧКИ ПРЕГЛЕД
-              </td>
-              <td style="width:28%; vertical-align:middle;" class="title-main">ИЗВЕШТАЈ</td>
-              <td style="width:40%; padding:0;">
-                <table style="margin:0; border:none;">
-                  <tr><td style="width:15%; text-align:center; font-weight:bold;">1</td><td>Специјалист / супспецијалист</td></tr>
-                  <tr><td style="text-align:center; font-weight:bold;">1A</td><td>Избран лекар гинеколог</td></tr>
-                  <tr><td style="text-align:center; font-weight:bold;">2</td><td>Дијагностичка лабораторија</td></tr>
-                  <tr><td class="active-proc" style="text-align:center;">3 ✓</td><td class="active-proc">Дијагностичка процедура</td></tr>
-                </table>
-              </td>
-            </tr>
-          </table>
-
-          <table>
-            <tr>
-              <th style="width:22%;">Дијагноза по МКБ 10</th>
-              <th style="width:18%;">Шифра по МКБ 10</th>
-              <th style="width:60%;">Опис на МКБ 10</th>
-            </tr>
-            <tr>
-              <td><strong>Упатна / Работна:</strong></td>
-              <td><strong>${escapeHtml(mkb.code)}</strong></td>
-              <td>${escapeHtml(mkb.desc)}</td>
-            </tr>
-          </table>
-
-          <table>
-            <tr>
-              <th>Анамнеза и наод:</th>
-              <th style="width:32%; text-align:right;">Класификација: ${escapeHtml(biradsCode)}</th>
-            </tr>
-            <tr>
-              <td style="width:68%; height:190pt;">${formattedReportHtml}</td>
-              <td style="width:32%; text-align:center; background-color:#fafafa;">
-                ${
-                  combinedImgDataUrl
-                    ? `<img src="${combinedImgDataUrl}" width="175" style="max-width:175px; height:auto; border:1px solid #000;" /><br/>`
-                    : ''
-                }
-                <div style="text-align:left; font-size:8pt; margin-top:4pt;">
-                  <strong>Категорија:</strong> ${escapeHtml(biradsCode)}<br/>
-                  <strong>Димензии:</strong> ${escapeHtml(dimensions)}<br/>
-                  <strong>Површина:</strong> ${coverage}%
-                </div>
-              </td>
-            </tr>
-          </table>
-
-          <table>
-            <tr>
-              <th style="width:32%;">Аплицирана терапија (Генерика)</th>
-              <th style="width:52%;">Форма и јачина, сигнатура, времетраење</th>
-              <th style="width:16%;">Поз. листа (Д/Н)</th>
-            </tr>
-            <tr>
-              <td>/</td>
-              <td>Не е аплицирана медикаментозна терапија при дијагностичката процедура</td>
-              <td>/</td>
-            </tr>
-          </table>
-
-          <table>
-            <tr>
-              <th>Упатство за понатамошно лекување и препорачана терапија:</th>
-            </tr>
-            <tr>
-              <td style="height:34pt;">${escapeHtml(furtherTreatmentText)}</td>
-            </tr>
-          </table>
-
-          <table>
-            <tr>
-              <td rowspan="2" style="width:15%; font-weight:bold; background-color:#f1f5f9;">Препораки:</td>
-              <td style="width:28%;">[ ] Боледување</td>
-              <td style="width:28%;">Денови, месеци: __________</td>
-              <td style="width:29%;">Шифра: ______________</td>
-            </tr>
-            <tr>
-              <td>[${analysisResult?.classification === 'benign' ? '✓' : ' '}] Контролен преглед</td>
-              <td>[ ] Ортопедско помагало</td>
-              <td>[${analysisResult?.classification === 'malignant' ? '✓' : ' '}] Конзилиум</td>
-            </tr>
-          </table>
-
-          <table class="no-border" style="margin-top:12pt;">
-            <tr>
-              <td style="width:40%;">
-                <strong>Датум на извештај:</strong> ${today}<br/>
-                <strong>Лекар:</strong> Спец. радиолог
-              </td>
-              <td style="width:20%; text-align:center; font-weight:bold; vertical-align:middle;">М.П.</td>
-              <td style="width:40%; text-align:center;">
-                <br/><br/>
-                _____________________________________<br/>
-                <span style="font-size:8pt;">Име и презиме / Факсимил и потпис</span>
-              </td>
-            </tr>
-          </table>
-
-          <div style="border-top:1px solid #000; padding-top:4pt; margin-top:6pt; font-size:7.5pt;">
-            <strong>Напомена:</strong> Осигуреното лице е должно во рок од 3 дена по извршениот специјалистичко-консултативен преглед во здравствената установа од секундарно или терциерно ниво да го посети избраниот лекар со медицинската документација, со цел остварување на правата од задолжителното здравствено осигурување. &nbsp; <strong>(ФЗОРСМ - Образец СИ)</strong>
-          </div>
-        </div>
-      </body>
-      </html>
-    `;
-
-    const blob = new Blob(['\ufeff', wordHtml], {
-      type: 'application/msword;charset=utf-8'
-    });
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(blob);
-    link.download = `${studyId || 'MedAI'}_Образец_СИ.doc`;
-    link.click();
-  };
-
-  const handlePrintPdf = () => {
-    if (!finalReport) return;
-    const printWindow = window.open('', '_blank', 'width=950,height=1100');
-    const today = new Date().toLocaleDateString('mk-MK');
-    const studyId = analysisResult?.study_id || '';
-    const biradsCode = analysisResult?.birads?.code || 'BI-RADS 0';
-    const dimensions = analysisResult?.lesion_dimensions || '/';
-    const coverage = (analysisResult?.mask_coverage_pct || 0).toFixed(1);
-
-    const mkbMap = {
-      malignant: {
-        code: 'N63 / D48.6',
-        desc: 'Неспецифицирана грутка во дојка / Неоплазма со несигурно однесување (Суспектен малигнитет)'
-      },
-      benign: {
-        code: 'N60.2 / D24',
-        desc: 'Фиброаденоза на дојка / Бенигна неоплазма на дојка'
-      },
-      normal: {
-        code: 'Z01.8',
-        desc: 'Друг специфициран специјален преглед (Уреден ултразвучен наод)'
-      }
-    };
-    const mkb = mkbMap[analysisResult?.classification] || {
-      code: 'N64.9',
-      desc: 'Нарушување на дојка, неспецифицирано'
-    };
-
-    const recommendationMatch = finalReport.match(/Препорака:\s*([\s\S]*)$/);
-    const furtherTreatmentText = recommendationMatch
-      ? recommendationMatch[1].trim()
-      : 'Потребна е корелација со клиничкиот преглед и контрола по проценка на радиолог.';
+      : getRecommendationText(analysisResult?.classification);
 
     const escapeHtml = (str) =>
       String(str)
@@ -724,519 +592,614 @@ export default function App() {
 
     const emptyBoxes = (count) =>
       Array.from({ length: count })
-        .map(() => `<span class="digit-box"></span>`)
+        .map(() => (mode === 'word' ? `[ ]` : `<span class="digit-box"></span>`))
         .join('');
 
-    printWindow.document.write(`
-      <!DOCTYPE html>
-      <html lang="mk">
-      <head>
-        <meta charset="UTF-8" />
-        <title>ФЗОРСМ Образец СИ - Извештај ${escapeHtml(studyId)}</title>
-        <style>
-          @page {
-            size: A4 portrait;
-            margin: 10mm 11mm;
-          }
-          * {
-            box-sizing: border-box;
-          }
-          body {
-            font-family: Arial, 'Helvetica Neue', sans-serif;
-            color: #000000;
-            margin: 0;
-            padding: 0;
-            font-size: 9.5pt;
-            line-height: 1.28;
-          }
-          .form-container {
-            width: 100%;
-          }
-          .top-upat-row {
-            display: flex;
-            align-items: center;
-            margin-bottom: 4px;
-            font-weight: 700;
-            font-size: 9pt;
-          }
-          .upat-box {
-            border: 1px solid #000;
-            height: 20px;
-            width: 240px;
-            margin-left: 8px;
-            padding: 2px 6px;
-            font-family: monospace;
-            font-size: 9.5pt;
-            display: flex;
-            align-items: center;
-          }
-          .inst-box {
-            border: 1px solid #000;
-            padding: 5px 8px;
-            margin-bottom: 6px;
-          }
-          .inst-line {
-            display: flex;
-            align-items: flex-end;
-            margin-bottom: 4px;
-          }
-          .inst-line:last-child {
-            margin-bottom: 0;
-          }
-          .inst-label {
-            font-size: 8.5pt;
-            white-space: nowrap;
-            margin-right: 6px;
-          }
-          .fill-line {
-            flex: 1;
-            border-bottom: 1px solid #000;
-            font-size: 9pt;
-            font-weight: 600;
-            padding-left: 4px;
-            min-height: 14px;
-          }
-          .patient-section {
-            border: 1px solid #000;
-            padding: 5px 8px;
-            margin-bottom: 6px;
-          }
-          .section-banner {
-            font-weight: 700;
-            font-size: 8.5pt;
-            text-transform: uppercase;
-            margin-bottom: 5px;
-            letter-spacing: 0.2px;
-          }
-          .p-grid {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 5px 14px;
-          }
-          .p-row {
-            display: flex;
-            align-items: center;
-            font-size: 8.5pt;
-          }
-          .p-label {
-            white-space: nowrap;
-            margin-right: 5px;
-          }
-          .digit-boxes {
-            display: inline-flex;
-          }
-          .digit-box {
-            width: 14px;
-            height: 16px;
-            border: 1px solid #000;
-            border-right: none;
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 8.5pt;
-            font-weight: 700;
-          }
-          .digit-box:last-child {
-            border-right: 1px solid #000;
-          }
-          .check-square {
-            width: 13px;
-            height: 13px;
-            border: 1px solid #000;
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 9pt;
-            font-weight: 700;
-            margin-left: 4px;
-          }
-          .title-strip {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            margin: 6px 0;
-          }
-          .title-left {
-            font-size: 8.5pt;
-            font-weight: 700;
-            line-height: 1.2;
-          }
-          .title-center {
-            font-size: 15pt;
-            font-weight: 700;
-            letter-spacing: 1px;
-            text-align: center;
-          }
-          .title-right {
-            border: 1px solid #000;
-            border-collapse: collapse;
-            font-size: 8pt;
-          }
-          .title-right td {
-            border: 1px solid #000;
-            padding: 2px 6px;
-          }
-          .title-right td.num {
-            font-weight: 700;
-            text-align: center;
-            width: 24px;
-          }
-          .title-right td.active-proc {
-            background: #e2e8f0;
-            font-weight: 700;
-          }
-          .mkb-table {
-            width: 100%;
-            border-collapse: collapse;
-            margin-bottom: 6px;
-            font-size: 8.5pt;
-          }
-          .mkb-table th, .mkb-table td {
-            border: 1px solid #000;
-            padding: 3px 6px;
-            text-align: left;
-          }
-          .mkb-table th {
-            background: #f1f5f9;
-            font-weight: 700;
-          }
-          .box-block {
-            border: 1px solid #000;
-            margin-bottom: 6px;
-          }
-          .box-header {
-            background: #f1f5f9;
-            border-bottom: 1px solid #000;
-            padding: 3px 7px;
-            font-weight: 700;
-            font-size: 8.5pt;
-            display: flex;
-            justify-content: space-between;
-          }
-          .naod-body {
-            padding: 7px 8px;
-            min-height: 255px;
-            display: flex;
-            gap: 12px;
-          }
-          .naod-text {
-            flex: 1;
-            white-space: pre-wrap;
-            font-size: 9.2pt;
-            line-height: 1.38;
-          }
-          .naod-image-panel {
-            width: 185px;
-            flex-shrink: 0;
-            border: 1px solid #000;
-            padding: 4px;
-            background: #fafafa;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: space-between;
-          }
-          .img-frame {
-            position: relative;
-            width: 175px;
-            background: #000;
-            overflow: hidden;
-          }
-          .img-frame img.base {
-            width: 100%;
-            height: auto;
-            display: block;
-          }
-          .img-frame img.mask {
-            position: absolute;
-            inset: 0;
-            width: 100%;
-            height: 100%;
-            object-fit: fill;
-          }
-          .img-caption {
-            width: 100%;
-            font-size: 7.5pt;
-            margin-top: 4px;
-            border-top: 1px solid #cbd5e1;
-            padding-top: 3px;
-          }
-          .img-caption div {
-            margin-bottom: 1px;
-          }
-          .therapy-table {
-            width: 100%;
-            border-collapse: collapse;
-            margin-bottom: 6px;
-            font-size: 8pt;
-          }
-          .therapy-table th, .therapy-table td {
-            border: 1px solid #000;
-            padding: 3px 5px;
-          }
-          .therapy-table th {
-            background: #f1f5f9;
-            font-weight: 700;
-            text-align: left;
-          }
-          .therapy-table td {
-            height: 18px;
-          }
-          .further-box {
-            border: 1px solid #000;
-            padding: 5px 8px;
-            margin-bottom: 6px;
-            min-height: 46px;
-            font-size: 8.8pt;
-          }
-          .further-title {
-            font-weight: 700;
-            font-size: 8.5pt;
-            margin-bottom: 3px;
-          }
-          .rec-table {
-            width: 100%;
-            border-collapse: collapse;
-            margin-bottom: 8px;
-            font-size: 8pt;
-          }
-          .rec-table td {
-            border: 1px solid #000;
-            padding: 3px 6px;
-          }
-          .sign-section {
-            display: flex;
-            justify-content: space-between;
-            align-items: flex-end;
-            margin-top: 10px;
-            font-size: 8.5pt;
-          }
-          .sign-left {
-            line-height: 1.8;
-          }
-          .sign-right {
-            text-align: center;
-            width: 240px;
-          }
-          .mp-circle {
-            margin: 4px auto 12px auto;
-            font-weight: 700;
-            font-size: 9pt;
-          }
-          .sign-line {
-            border-top: 1px solid #000;
-            padding-top: 2px;
-            font-size: 8pt;
-          }
-          .fzorsm-footer {
-            margin-top: 8px;
-            border-top: 1px solid #000;
-            padding-top: 4px;
-            display: flex;
-            justify-content: space-between;
-            font-size: 7pt;
-            line-height: 1.25;
-          }
-          .fzorsm-code {
-            font-weight: 700;
-            white-space: nowrap;
-            margin-left: 10px;
-          }
-        </style>
-      </head>
-      <body>
-        <div class="form-container">
-          <div class="top-upat-row">
-            <span>УПАТ БР.</span>
-            <div class="upat-box">${escapeHtml(studyId)}</div>
+    const formattedReportHtml =
+      mode === 'word'
+        ? escapeHtml(finalReport).replace(/\n/g, '<br/>')
+        : escapeHtml(finalReport);
+
+    const isBenign = analysisResult?.classification === 'benign';
+    const isMalignant = analysisResult?.classification === 'malignant';
+
+    return `<!DOCTYPE html>
+<html lang="mk"${mode === 'word' ? ' xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40"' : ''}>
+<head>
+  <meta charset="UTF-8" />
+  <title>ФЗОРСМ - Образец СИ (${escapeHtml(studyId)})</title>
+  ${mode === 'word' ? `<!--[if gte mso 9]><xml><w:WordDocument><w:View>Print</w:View><w:Zoom>100</w:Zoom><w:DoNotOptimizeForBrowser/></w:WordDocument></xml><![endif]-->` : ''}
+  <style>
+    @page {
+      size: A4 portrait;
+      margin: 7mm 9mm;
+    }
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      font-family: Arial, 'Helvetica Neue', sans-serif;
+      color: #000000;
+      margin: 0;
+      padding: 0;
+      font-size: 8.8pt;
+      line-height: 1.22;
+      background: #ffffff;
+    }
+    .sheet {
+      width: 100%;
+      max-width: 192mm;
+      margin: 0 auto;
+      background: #ffffff;
+    }
+    .top-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 4px;
+    }
+    .upat-wrap {
+      display: flex;
+      align-items: center;
+      font-weight: 700;
+      font-size: 8.5pt;
+    }
+    .upat-box {
+      border: 1px solid #000000;
+      height: 19px;
+      width: 230px;
+      margin-left: 6px;
+      padding: 1px 6px;
+      font-family: 'Courier New', monospace;
+      font-size: 9pt;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      background: #ffffff;
+    }
+    .box {
+      border: 1px solid #000000;
+      margin-bottom: 4px;
+      background: #ffffff;
+    }
+    .inst-pad {
+      padding: 4px 7px;
+    }
+    .line-row {
+      display: flex;
+      align-items: flex-end;
+      margin-bottom: 4px;
+      font-size: 8.1pt;
+    }
+    .line-row:last-child {
+      margin-bottom: 0;
+    }
+    .lbl {
+      white-space: nowrap;
+      margin-right: 5px;
+    }
+    .fill {
+      flex: 1;
+      border-bottom: 1px solid #000000;
+      min-height: 13px;
+      padding-left: 4px;
+      font-weight: 600;
+      font-size: 8.3pt;
+    }
+    .sec-title {
+      font-weight: 700;
+      font-size: 8pt;
+      text-transform: uppercase;
+      margin-bottom: 4px;
+    }
+    .two-col {
+      display: table;
+      width: 100%;
+      table-layout: fixed;
+    }
+    .col-half {
+      display: table-cell;
+      width: 50%;
+      vertical-align: top;
+    }
+    .col-half:first-child {
+      padding-right: 8px;
+    }
+    .col-half:last-child {
+      padding-left: 8px;
+    }
+    .digit-boxes {
+      display: inline-flex;
+    }
+    .digit-box {
+      width: 12.5px;
+      height: 15px;
+      border: 1px solid #000000;
+      border-right: none;
+      display: inline-block;
+      text-align: center;
+      font-size: 8pt;
+      font-weight: 700;
+      background: #ffffff;
+    }
+    .digit-box:last-child {
+      border-right: 1px solid #000000;
+    }
+    .chk {
+      width: 12px;
+      height: 12px;
+      border: 1px solid #000000;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 8.5pt;
+      font-weight: 700;
+      margin-right: 4px;
+      vertical-align: middle;
+      background: #ffffff;
+    }
+    .header-grid {
+      width: 100%;
+      border-collapse: collapse;
+      margin-bottom: 4px;
+    }
+    .header-grid td {
+      vertical-align: middle;
+    }
+    .spec-title {
+      font-size: 8pt;
+      font-weight: 700;
+      line-height: 1.2;
+      width: 35%;
+    }
+    .izvestaj-title {
+      font-size: 14.5pt;
+      font-weight: 700;
+      text-align: center;
+      letter-spacing: 0.8px;
+      width: 24%;
+    }
+    .proc-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 7.7pt;
+    }
+    .proc-table td {
+      border: 1px solid #000000;
+      padding: 2px 5px;
+      background: #ffffff;
+    }
+    .proc-num {
+      width: 24px;
+      text-align: center;
+      font-weight: 700;
+    }
+    .proc-active {
+      font-weight: 700;
+    }
+    table.grid-tbl {
+      width: 100%;
+      border-collapse: collapse;
+      margin-bottom: 4px;
+      font-size: 7.9pt;
+    }
+    table.grid-tbl th,
+    table.grid-tbl td {
+      border: 1px solid #000000;
+      padding: 3px 5px;
+      text-align: left;
+      vertical-align: top;
+      background: #ffffff;
+    }
+    table.grid-tbl th {
+      font-weight: 700;
+    }
+    .naod-head {
+      border-bottom: 1px solid #000000;
+      padding: 3px 6px;
+      font-weight: 700;
+      font-size: 8.1pt;
+      display: flex;
+      justify-content: space-between;
+      background: #ffffff;
+    }
+    .naod-wrap {
+      display: table;
+      width: 100%;
+      min-height: 220px;
+    }
+    .naod-left {
+      display: table-cell;
+      padding: 6px 7px;
+      vertical-align: top;
+      white-space: pre-wrap;
+      font-size: 8.6pt;
+      line-height: 1.32;
+    }
+    .naod-right {
+      display: table-cell;
+      width: 172px;
+      padding: 5px;
+      vertical-align: top;
+      border-left: 1px solid #000000;
+      background: #ffffff;
+      text-align: center;
+    }
+    .naod-right img {
+      width: 160px;
+      height: auto;
+      border: 1px solid #000000;
+      display: block;
+      margin: 0 auto 4px auto;
+    }
+    .img-meta {
+      text-align: left;
+      font-size: 7.2pt;
+      line-height: 1.28;
+    }
+    .further-pad {
+      padding: 4px 7px;
+      min-height: 34px;
+      font-size: 8.2pt;
+    }
+    .further-lbl {
+      font-weight: 700;
+      font-size: 8pt;
+      margin-bottom: 2px;
+    }
+    .sign-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 8px;
+      font-size: 8.1pt;
+    }
+    .sign-table td {
+      vertical-align: bottom;
+    }
+    .sign-line {
+      border-top: 1px solid #000000;
+      padding-top: 2px;
+      text-align: center;
+      font-size: 7.5pt;
+    }
+    .footer-note {
+      margin-top: 6px;
+      border-top: 1px solid #000000;
+      padding-top: 3px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      font-size: 6.7pt;
+      line-height: 1.2;
+    }
+    .fzorsm-tag {
+      font-weight: 700;
+      font-size: 8pt;
+      white-space: nowrap;
+      margin-left: 10px;
+    }
+    .save-strip {
+      border-bottom: 1px solid #000000;
+      padding: 6px 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11px;
+      margin-bottom: 8px;
+      background: #ffffff;
+    }
+    .save-strip button {
+      background: #ffffff;
+      color: #000000;
+      border: 1px solid #000000;
+      padding: 4px 10px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    @media print {
+      .save-strip {
+        display: none !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  ${mode === 'save' ? `
+  <div class="save-strip">
+    <span>Изберете <strong>"Save as PDF"</strong> во дијалогот за зачувување</span>
+    <button onclick="window.print()">Зачувај PDF</button>
+  </div>` : ''}
+
+  <div class="sheet">
+    <div class="top-bar">
+      <div class="upat-wrap">
+        <span>УПАТ БР.</span>
+        <span class="upat-box">${escapeHtml(studyId)}</span>
+      </div>
+    </div>
+
+    <div class="box inst-pad">
+      <div class="line-row">
+        <span class="lbl">Здравствена установа</span>
+        <span class="fill">ЈЗУ / ПЗУ Оддел за дијагностичка радиологија — MedAI Clinical</span>
+      </div>
+      <div class="line-row">
+        <span class="lbl">Место, Општина</span>
+        <span class="fill">Скопје</span>
+        <span class="lbl" style="margin-left:12px;">Специјалност</span>
+        <span class="fill">Радиодијагностика (Ултразвук)</span>
+      </div>
+    </div>
+
+    <div class="box inst-pad">
+      <div class="sec-title">ПОДАТОЦИ ЗА ПАЦИЕНТОТ</div>
+      <div class="two-col">
+        <div class="col-half">
+          <div class="line-row">
+            <span class="lbl">Име и Презиме</span>
+            <span class="fill">${anonymizeHeader ? 'АНОНИМИЗИРАН ПАЦИЕНТ (GDPR)' : ''}</span>
           </div>
-
-          <div class="inst-box">
-            <div class="inst-line">
-              <span class="inst-label">Здравствена установа:</span>
-              <span class="fill-line">ЈЗУ / ПЗУ Оддел за дијагностичка радиологија — MedAI Clinical</span>
-            </div>
-            <div class="inst-line">
-              <span class="inst-label">Место, Општина:</span>
-              <span class="fill-line">Скопје</span>
-              <span class="inst-label" style="margin-left:14px;">Специјалност:</span>
-              <span class="fill-line">Радиодијагностика (Ултразвук)</span>
-            </div>
+          <div class="line-row">
+            <span class="lbl">Датум на раѓање</span>
+            <span class="digit-boxes">${emptyBoxes(8)}</span>
           </div>
-
-          <div class="patient-section">
-            <div class="section-banner">ПОДАТОЦИ ЗА ПАЦИЕНТОТ</div>
-            <div class="p-grid">
-              <div>
-                <div class="p-row" style="margin-bottom:4px;">
-                  <span class="p-label">Име и Презиме:</span>
-                  <span class="fill-line">${anonymizeHeader ? 'АНОНИМИЗИРАН ПАЦИЕНТ (GDPR)' : ''}</span>
-                </div>
-                <div class="p-row" style="margin-bottom:4px;">
-                  <span class="p-label">Датум на раѓање:</span>
-                  <span class="digit-boxes">${emptyBoxes(8)}</span>
-                </div>
-                <div class="p-row">
-                  <span class="p-label">Држава на осиг.:</span>
-                  <span class="fill-line">РС Македонија</span>
-                </div>
-              </div>
-
-              <div>
-                <div class="p-row" style="margin-bottom:4px;">
-                  <span class="p-label">ЕЗБО / ЕМБГ:</span>
-                  <span class="digit-boxes">${emptyBoxes(13)}</span>
-                </div>
-                <div class="p-row" style="margin-bottom:4px;">
-                  <span class="p-label">Новороденче:</span>
-                  <span class="check-square"></span>
-                  <span class="p-label" style="margin-left:10px;">Странски осиг.:</span>
-                  <span class="check-square"></span>
-                </div>
-                <div class="p-row">
-                  <span class="p-label">ЕНИС / Бр. на осиг. / пасош:</span>
-                  <span class="fill-line"></span>
-                </div>
-              </div>
-            </div>
+          <div class="line-row">
+            <span class="lbl">Држава на осиг.</span>
+            <span class="fill">РС Македонија</span>
           </div>
-
-          <div class="title-strip">
-            <div class="title-left">
-              СПЕЦИЈАЛИСТИЧКИ /<br/>
-              СУПСПЕЦИЈАЛИСТИЧКИ /<br/>
-              ИНТЕРСПЕЦИЈАЛИСТИЧКИ<br/>
-              ПРЕГЛЕД
-            </div>
-            <div class="title-center">ИЗВЕШТАЈ</div>
-            <table class="title-right">
-              <tr>
-                <td class="num">1</td>
-                <td>Специјалист / супспецијалист</td>
-              </tr>
-              <tr>
-                <td class="num">1A</td>
-                <td>Избран лекар гинеколог</td>
-              </tr>
-              <tr>
-                <td class="num">2</td>
-                <td>Дијагностичка лабораторија</td>
-              </tr>
-              <tr>
-                <td class="num active-proc">3 ✓</td>
-                <td class="active-proc">Дијагностичка процедура</td>
-              </tr>
-            </table>
-          </div>
-
-          <table class="mkb-table">
-            <thead>
-              <tr>
-                <th style="width:22%;">Дијагноза по МКБ 10</th>
-                <th style="width:16%;">Шифра по МКБ 10</th>
-                <th>Опис на МКБ 10</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td><strong>Упатна / Работна:</strong></td>
-                <td><strong>${escapeHtml(mkb.code)}</strong></td>
-                <td>${escapeHtml(mkb.desc)}</td>
-              </tr>
-            </tbody>
-          </table>
-
-          <div class="box-block">
-            <div class="box-header">
-              <span>Анамнеза и наод:</span>
-              <span>Класификација: ${escapeHtml(biradsCode)}</span>
-            </div>
-            <div class="naod-body">
-              <div class="naod-text">${escapeHtml(finalReport)}</div>
-              ${previewUrl ? `
-                <div class="naod-image-panel">
-                  <div class="img-frame">
-                    <img class="base" src="${previewUrl}" />
-                    ${maskUrl && showMask ? `<img class="mask" src="${maskUrl}" style="opacity:${maskOpacity / 100}" />` : ''}
-                  </div>
-                  <div class="img-caption">
-                    <div><strong>Категорија:</strong> ${escapeHtml(biradsCode)}</div>
-                    <div><strong>Димензии:</strong> ${escapeHtml(dimensions)}</div>
-                    <div><strong>Површина:</strong> ${coverage}%</div>
-                  </div>
-                </div>
-              ` : ''}
-            </div>
-          </div>
-
-          <table class="therapy-table">
-            <thead>
-              <tr>
-                <th style="width:32%;">Аплицирана терапија (Генерика)</th>
-                <th style="width:52%;">Форма и јачина, сигнатура, времетраење</th>
-                <th style="width:16%;">Поз. листа (Д/Н)</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td>/</td>
-                <td>Не е аплицирана медикаментозна терапија при дијагностичката процедура</td>
-                <td>/</td>
-              </tr>
-            </tbody>
-          </table>
-
-          <div class="further-box">
-            <div class="further-title">Упатство за понатамошно лекување и препорачана терапија:</div>
-            <div>${escapeHtml(furtherTreatmentText)}</div>
-          </div>
-
-          <table class="rec-table">
-            <tr>
-              <td style="width:14%; font-weight:700; background:#f1f5f9;" rowspan="2">Препораки:</td>
-              <td style="width:28%;"><span class="check-square" style="margin-right:5px;"></span> Боледување</td>
-              <td style="width:28%;">Денови, месеци: ___________</td>
-              <td style="width:30%;">Шифра: ______________</td>
-            </tr>
-            <tr>
-              <td><span class="check-square" style="margin-right:5px;">${analysisResult?.classification === 'benign' ? '✓' : ''}</span> Контролен преглед</td>
-              <td><span class="check-square" style="margin-right:5px;"></span> Ортопедско помагало</td>
-              <td><span class="check-square" style="margin-right:5px;">${analysisResult?.classification === 'malignant' ? '✓' : ''}</span> Конзилиум</td>
-            </tr>
-          </table>
-
-          <div class="sign-section">
-            <div class="sign-left">
-              <div><strong>Датум на извештај:</strong> ${today}</div>
-              <div><strong>Лекар:</strong> Спец. радиолог</div>
-            </div>
-            <div class="mp-circle">М.П.</div>
-            <div class="sign-right">
-              <div style="height:24px;"></div>
-              <div class="sign-line">Име и презиме / Факсимил и потпис</div>
-            </div>
-          </div>
-
-          <div class="fzorsm-footer">
-            <div>
-              <strong>Напомена:</strong> Осигуреното лице е должно во рок од 3 дена по извршениот специјалистичко-консултативен преглед во здравствената установа од секундарно или терциерно ниво да го посети избраниот лекар со медицинската документација, со цел остварување на правата од задолжителното здравствено осигурување.
-            </div>
-            <div class="fzorsm-code">ФЗОРСМ - Образец СИ</div>
+          <div class="line-row">
+            <span class="lbl">Регистарски број</span>
+            <span class="fill"></span>
           </div>
         </div>
+        <div class="col-half">
+          <div class="line-row">
+            <span class="lbl">ЕЗБО/ЕМБГ</span>
+            <span class="digit-boxes">${emptyBoxes(13)}</span>
+          </div>
+          <div class="line-row">
+            <span class="lbl">Новороденче</span>
+            <span class="chk"></span>
+            <span class="lbl" style="margin-left:10px;">Странски осигуреник</span>
+            <span class="chk"></span>
+          </div>
+          <div class="line-row">
+            <span class="lbl">ЕНИС / Бр. на осиг. / Бр. на пасош</span>
+            <span class="fill"></span>
+          </div>
+        </div>
+      </div>
+    </div>
 
-        <script>
-          window.onload = function() {
-            setTimeout(function() {
-              window.print();
-              window.close();
-            }, 350);
-          };
-        </script>
-      </body>
-      </html>
-    `);
+    <table class="header-grid">
+      <tr>
+        <td class="spec-title">
+          СПЕЦИЈАЛИСТИЧКИ /<br/>
+          СУПСПЕЦИЈАЛИСТИЧКИ /<br/>
+          ИНТЕРСПЕЦИЈАЛИСТИЧКИ<br/>
+          ПРЕГЛЕД
+        </td>
+        <td class="izvestaj-title">ИЗВЕШТАЈ</td>
+        <td style="width:41%;">
+          <table class="proc-table">
+            <tr>
+              <td class="proc-num">1</td>
+              <td>Специјалист / супспецијалист</td>
+            </tr>
+            <tr>
+              <td class="proc-num">1A</td>
+              <td>Избран лекар гинеколог</td>
+            </tr>
+            <tr>
+              <td class="proc-num">2</td>
+              <td>Дијагностичка лабораторија</td>
+            </tr>
+            <tr>
+              <td class="proc-num proc-active">3 ✓</td>
+              <td class="proc-active">Дијагностичка процедура</td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+
+    <table class="grid-tbl">
+      <thead>
+        <tr>
+          <th style="width:22%;">Дијагноза по МКБ 10</th>
+          <th style="width:16%;">Шифра по МКБ 10</th>
+          <th>Опис на МКБ 10</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Упатна / Работна:</strong></td>
+          <td><strong>${escapeHtml(mkb.code)}</strong></td>
+          <td>${escapeHtml(mkb.desc)}</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="box">
+      <div class="naod-head">
+        <span>Анамнеза и наод:</span>
+        <span>${escapeHtml(biradsCode)}</span>
+      </div>
+      <div class="naod-wrap">
+        <div class="naod-left">${formattedReportHtml}</div>
+        ${combinedImgDataUrl ? `
+        <div class="naod-right">
+          <img src="${combinedImgDataUrl}" alt="Ултразвучен приказ" />
+          <div class="img-meta">
+            <div><strong>Категорија:</strong> ${escapeHtml(biradsCode)}</div>
+            <div><strong>Димензии:</strong> ${escapeHtml(dimensions)}</div>
+            <div><strong>Површина:</strong> ${coverage}%</div>
+          </div>
+        </div>` : ''}
+      </div>
+    </div>
+
+    <table class="grid-tbl">
+      <thead>
+        <tr>
+          <th style="width:32%;">Аплицирана терапија Генерика</th>
+          <th style="width:52%;">Форма и јачина, сигнатура, времетраење</th>
+          <th style="width:16%;">Поз.листа (Д/Н)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>/</td>
+          <td>Не е аплицирана медикаментозна терапија при дијагностичката процедура</td>
+          <td>/</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="box further-pad">
+      <div class="further-lbl">Упатство за понатамошно лекување</div>
+      <div>${escapeHtml(furtherTreatmentText)}</div>
+    </div>
+
+    <table class="grid-tbl">
+      <thead>
+        <tr>
+          <th colspan="4">Препорачана терапија:</th>
+        </tr>
+        <tr>
+          <th style="width:26%;">Генерика</th>
+          <th style="width:40%;">Форма и јачина, сигнатура, времетраење</th>
+          <th style="width:20%;">Шема:</th>
+          <th style="width:14%;">Поз.листа (Д/Н)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>/</td>
+          <td>/</td>
+          <td>/</td>
+          <td>/</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <table class="grid-tbl">
+      <tr>
+        <td rowspan="2" style="width:14%; font-weight:700;">Препораки:</td>
+        <td style="width:28%;"><span class="chk"></span> Боледување</td>
+        <td style="width:29%;">Денови, месеци: ____________</td>
+        <td style="width:29%;">Шифра: ________________</td>
+      </tr>
+      <tr>
+        <td><span class="chk">${isBenign ? '✓' : ''}</span> Контролен преглед</td>
+        <td><span class="chk"></span> Ортопедско помагало</td>
+        <td><span class="chk">${isMalignant ? '✓' : ''}</span> Конзилиум</td>
+      </tr>
+    </table>
+
+    <div style="font-size:7pt; margin-bottom:6px;">
+      Лек, болед., орт.пом., рехаб., лекув во странство
+    </div>
+
+    <table class="sign-table">
+      <tr>
+        <td style="width:38%; line-height:1.7;">
+          <div><strong>Датум на извештај:</strong> ${today}</div>
+          <div><strong>Лекар:</strong> Спец. радиолог</div>
+        </td>
+        <td style="width:22%; text-align:center; font-weight:700; padding-bottom:10px;">
+          М.П.
+        </td>
+        <td style="width:40%;">
+          <div style="height:24px;"></div>
+          <div class="sign-line">Име и презиме / Факсимил</div>
+        </td>
+      </tr>
+    </table>
+
+    <div class="footer-note">
+      <div>
+        <strong>Напомена:</strong> Осигуреното лице е должно во рок од 3 дена по извршениот специјалистичко консултативен преглед во здравствената установа од секундарно или терциерно ниво да го посети избраниот лекар со медицинската документација, со цел остварување на правата од задолжителното здравствено осигурување
+      </div>
+      <div class="fzorsm-tag">ФЗОРСМ - Образец СИ</div>
+    </div>
+  </div>
+
+  ${mode !== 'word' ? `
+  <script>
+    window.onload = function() {
+      setTimeout(function() {
+        window.print();
+        ${mode === 'print' ? 'window.close();' : ''}
+      }, 150);
+    };
+  </script>` : ''}
+</body>
+</html>`;
+  };
+
+  const handleDownloadWord = async () => {
+    if (!finalReport) return;
+    const studyId = analysisResult?.study_id || 'MedAI';
+    const combinedImgDataUrl = await getCombinedImageDataUrl();
+    const wordHtml = buildFzorsmHtml(combinedImgDataUrl, 'word');
+
+    const blob = new Blob(['\ufeff', wordHtml], {
+      type: 'application/msword;charset=utf-8'
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${studyId}_FZORSM_Obrazec_SI.doc`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 500);
+  };
+
+  const handleSavePdf = async () => {
+    if (!finalReport) return;
+    const studyId = analysisResult?.study_id || 'MedAI';
+    const saveWindow = window.open('', '_blank', 'width=950,height=1100');
+
+    const combinedImgDataUrl = await getCombinedImageDataUrl();
+    const htmlContent = buildFzorsmHtml(combinedImgDataUrl, 'save');
+
+    if (saveWindow) {
+      saveWindow.document.open();
+      saveWindow.document.write(htmlContent);
+      saveWindow.document.close();
+      saveWindow.document.title = `${studyId}_FZORSM_Obrazec_SI`;
+    } else {
+      const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `${studyId}_FZORSM_Obrazec_SI.html`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => URL.revokeObjectURL(url), 500);
+    }
+  };
+
+  const handlePrintPdf = async () => {
+    if (!finalReport) return;
+    const studyId = analysisResult?.study_id || 'MedAI';
+    const printWindow = window.open('', '_blank', 'width=950,height=1100');
+
+    if (!printWindow) {
+      alert('Прелистувачот ги блокираше pop-up прозорците. Дозволете pop-ups за оваа страница.');
+      return;
+    }
+
+    const combinedImgDataUrl = await getCombinedImageDataUrl();
+    const htmlContent = buildFzorsmHtml(combinedImgDataUrl, 'print');
+
+    printWindow.document.open();
+    printWindow.document.write(htmlContent);
     printWindow.document.close();
+    printWindow.document.title = `${studyId}_FZORSM_Obrazec_SI`;
   };
 
   const badge = analysisResult
@@ -1244,6 +1207,14 @@ export default function App() {
     : null;
 
   const probs = analysisResult?.probabilities || {};
+  const previewMkb = getMkbInfo(analysisResult?.classification);
+  const previewRecMatch = finalReport.match(/Препорака:\s*([\s\S]*)$/);
+  const previewFurtherText = finalReport
+    ? previewRecMatch
+      ? previewRecMatch[1].trim()
+      : getRecommendationText(analysisResult?.classification)
+    : '';
+  const todayStr = new Date().toLocaleDateString('mk-MK');
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-800 flex flex-col font-sans">
@@ -1261,7 +1232,7 @@ export default function App() {
         </span>
       </header>
 
-      <main className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-5 p-5 max-w-7xl w-full mx-auto">
+      <main className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-5 p-5 max-w-[1440px] w-full mx-auto">
         <section className="lg:col-span-3 bg-white border border-slate-200 rounded-lg p-4 flex flex-col gap-4">
           <div>
             <h2 className="text-sm font-semibold text-slate-700 mb-3">
@@ -1405,22 +1376,38 @@ export default function App() {
           )}
         </section>
 
-        <section className="lg:col-span-5 bg-white border border-slate-200 rounded-lg p-4 flex flex-col gap-4">
+        <section className="lg:col-span-4 bg-white border border-slate-200 rounded-lg p-4 flex flex-col gap-4">
           <div>
             <div className="flex items-center justify-between mb-2">
               <h2 className="text-sm font-semibold text-slate-700 flex items-center gap-1.5">
                 <Layers className="w-4 h-4 text-slate-500" /> Приказ и маска
               </h2>
 
-              {maskUrl && (
-                <button
-                  onClick={() => setShowMask(!showMask)}
-                  className="px-2 py-1 rounded text-xs border border-slate-300 text-slate-700 hover:bg-slate-50 flex items-center gap-1"
-                >
-                  {showMask ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
-                  {showMask ? 'Скриј маска' : 'Прикажи маска'}
-                </button>
-              )}
+              <div className="flex items-center gap-1.5">
+                {caliperBox && (
+                  <button
+                    onClick={() => setShowCaliper(!showCaliper)}
+                    className={`px-2 py-1 rounded text-xs border flex items-center gap-1 ${
+                      showCaliper
+                        ? 'border-amber-300 bg-amber-50 text-amber-800'
+                        : 'border-slate-300 text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <Crosshair className="w-3.5 h-3.5" />
+                    Калипер
+                  </button>
+                )}
+
+                {maskUrl && (
+                  <button
+                    onClick={() => setShowMask(!showMask)}
+                    className="px-2 py-1 rounded text-xs border border-slate-300 text-slate-700 hover:bg-slate-50 flex items-center gap-1"
+                  >
+                    {showMask ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                    {showMask ? 'Скриј маска' : 'Прикажи маска'}
+                  </button>
+                )}
+              </div>
             </div>
 
             <div
@@ -1468,7 +1455,7 @@ export default function App() {
                       transform: `scale(${zoom})`,
                       transformOrigin: 'center center'
                     }}
-                    className="relative w-full transition-transform duration-150"
+                    className="relative w-full overflow-hidden transition-transform duration-150"
                   >
                     <img
                       src={previewUrl}
@@ -1482,6 +1469,128 @@ export default function App() {
                         style={{ opacity: maskOpacity / 100 }}
                         className="absolute inset-0 w-full h-full object-fill pointer-events-none"
                       />
+                    )}
+                    {showCaliper && caliperBox && (
+                      <svg
+                        viewBox="0 0 100 100"
+                        preserveAspectRatio="none"
+                        className="absolute inset-0 w-full h-full pointer-events-none z-10"
+                      >
+                        <line
+                          x1={caliperBox.minXPct}
+                          y1={caliperBox.midYPct}
+                          x2={caliperBox.maxXPct}
+                          y2={caliperBox.midYPct}
+                          stroke="#facc15"
+                          strokeWidth="0.45"
+                          strokeDasharray="1.4 1"
+                          vectorEffect="non-scaling-stroke"
+                        />
+                        <line
+                          x1={caliperBox.midXPct}
+                          y1={caliperBox.minYPct}
+                          x2={caliperBox.midXPct}
+                          y2={caliperBox.maxYPct}
+                          stroke="#facc15"
+                          strokeWidth="0.45"
+                          strokeDasharray="1.4 1"
+                          vectorEffect="non-scaling-stroke"
+                        />
+                        <line
+                          x1={caliperBox.minXPct - 1.2}
+                          y1={caliperBox.midYPct}
+                          x2={caliperBox.minXPct + 1.2}
+                          y2={caliperBox.midYPct}
+                          stroke="#facc15"
+                          strokeWidth="0.6"
+                          vectorEffect="non-scaling-stroke"
+                        />
+                        <line
+                          x1={caliperBox.minXPct}
+                          y1={caliperBox.midYPct - 1.2}
+                          x2={caliperBox.minXPct}
+                          y2={caliperBox.midYPct + 1.2}
+                          stroke="#facc15"
+                          strokeWidth="0.6"
+                          vectorEffect="non-scaling-stroke"
+                        />
+                        <line
+                          x1={caliperBox.maxXPct - 1.2}
+                          y1={caliperBox.midYPct}
+                          x2={caliperBox.maxXPct + 1.2}
+                          y2={caliperBox.midYPct}
+                          stroke="#facc15"
+                          strokeWidth="0.6"
+                          vectorEffect="non-scaling-stroke"
+                        />
+                        <line
+                          x1={caliperBox.maxXPct}
+                          y1={caliperBox.midYPct - 1.2}
+                          x2={caliperBox.maxXPct}
+                          y2={caliperBox.midYPct + 1.2}
+                          stroke="#facc15"
+                          strokeWidth="0.6"
+                          vectorEffect="non-scaling-stroke"
+                        />
+                        <line
+                          x1={caliperBox.midXPct - 1.2}
+                          y1={caliperBox.minYPct}
+                          x2={caliperBox.midXPct + 1.2}
+                          y2={caliperBox.minYPct}
+                          stroke="#facc15"
+                          strokeWidth="0.6"
+                          vectorEffect="non-scaling-stroke"
+                        />
+                        <line
+                          x1={caliperBox.midXPct}
+                          y1={caliperBox.minYPct - 1.2}
+                          x2={caliperBox.midXPct}
+                          y2={caliperBox.minYPct + 1.2}
+                          stroke="#facc15"
+                          strokeWidth="0.6"
+                          vectorEffect="non-scaling-stroke"
+                        />
+                        <line
+                          x1={caliperBox.midXPct - 1.2}
+                          y1={caliperBox.maxYPct}
+                          x2={caliperBox.midXPct + 1.2}
+                          y2={caliperBox.maxYPct}
+                          stroke="#facc15"
+                          strokeWidth="0.6"
+                          vectorEffect="non-scaling-stroke"
+                        />
+                        <line
+                          x1={caliperBox.midXPct}
+                          y1={caliperBox.maxYPct - 1.2}
+                          x2={caliperBox.midXPct}
+                          y2={caliperBox.maxYPct + 1.2}
+                          stroke="#facc15"
+                          strokeWidth="0.6"
+                          vectorEffect="non-scaling-stroke"
+                        />
+                      </svg>
+                    )}
+                    {showCaliper && caliperBox && analysisResult?.lesion_dimensions && analysisResult.lesion_dimensions !== 'Нема податок' && (
+                      <div
+                        style={
+                          caliperBox.maxXPct > 58
+                            ? {
+                                right: `${Math.min(Math.max(100 - caliperBox.minXPct + 1.5, 2), 62)}%`,
+                                ...(caliperBox.maxYPct > 80
+                                  ? { bottom: `${Math.min(Math.max(100 - caliperBox.minYPct + 1.5, 2), 84)}%` }
+                                  : { top: `${Math.min(Math.max(caliperBox.maxYPct + 1.5, 2), 84)}%` })
+                              }
+                            : {
+                                left: `${Math.min(Math.max(caliperBox.maxXPct + 1.5, 2), 62)}%`,
+                                ...(caliperBox.maxYPct > 80
+                                  ? { bottom: `${Math.min(Math.max(100 - caliperBox.minYPct + 1.5, 2), 84)}%` }
+                                  : { top: `${Math.min(Math.max(caliperBox.maxYPct + 1.5, 2), 84)}%` })
+                              }
+                        }
+                        className="absolute z-20 pointer-events-none bg-black/85 border border-yellow-400/75 text-yellow-200 font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded shadow max-w-[92%] truncate"
+                      >
+                        + {analysisResult.lesion_dimensions}
+                      </div>
                     )}
                   </div>
                 </div>
@@ -1510,7 +1619,7 @@ export default function App() {
           <div className="border-t border-slate-200 pt-3 flex-1 flex flex-col">
             <div className="flex items-center justify-between mb-2">
               <h3 className="text-sm font-semibold text-slate-700">
-                2. Белешки од доктор
+                2. Белешки од доктор <span className="text-xs font-normal text-slate-400">(опционално)</span>
               </h3>
 
               {!isRecording ? (
@@ -1535,7 +1644,7 @@ export default function App() {
             <textarea
               value={doctorNotes}
               onChange={(e) => setDoctorNotes(e.target.value)}
-              placeholder="Внесете клинички белешки или користете гласовен внес..."
+              placeholder="Внесете клинички белешки или оставете празно..."
               className="w-full flex-1 min-h-[110px] bg-white border border-slate-300 focus:border-blue-500 rounded-md p-2.5 text-xs font-sans text-slate-800 leading-relaxed resize-none focus:outline-none"
             />
 
@@ -1546,7 +1655,7 @@ export default function App() {
             >
               {isGenerating ? (
                 <>
-                  <Loader2 className="w-4 h-4 animate-spin" /> Генерирање извештај...
+                  <Loader2 className="w-4 h-4 animate-spin" /> Ажурирање...
                 </>
               ) : (
                 <>
@@ -1557,13 +1666,13 @@ export default function App() {
           </div>
         </section>
 
-        <section className="lg:col-span-4 bg-white border border-slate-200 rounded-lg p-4 flex flex-col">
-          <div className="flex items-center justify-between mb-3">
+        <section className="lg:col-span-5 bg-white border border-slate-200 rounded-lg p-4 flex flex-col">
+          <div className="flex items-center justify-between mb-3 gap-2 flex-wrap">
             <h2 className="text-sm font-semibold text-slate-700 flex items-center gap-1.5">
-              <FileText className="w-4 h-4 text-slate-500" /> 3. Конечен извештај
+              <FileText className="w-4 h-4 text-slate-500" /> 3. Конечен извештај (Образец СИ)
             </h2>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1 flex-wrap">
               <button
                 onClick={handleCopyReport}
                 disabled={!finalReport}
@@ -1592,22 +1701,251 @@ export default function App() {
               </button>
 
               <button
+                onClick={handleSavePdf}
+                disabled={!finalReport}
+                className="text-xs border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-40 text-emerald-700 px-2 py-1 rounded flex items-center gap-1 font-medium"
+                title="Зачувај PDF"
+              >
+                <Download className="w-3.5 h-3.5" /> Save PDF
+              </button>
+
+              <button
                 onClick={handlePrintPdf}
                 disabled={!finalReport}
                 className="text-xs border border-blue-200 bg-blue-50 hover:bg-blue-100 disabled:opacity-40 text-blue-700 px-2 py-1 rounded flex items-center gap-1 font-medium"
-                title="Печати / Симни PDF"
+                title="Печати PDF"
               >
-                <Printer className="w-3.5 h-3.5" /> PDF
+                <Printer className="w-3.5 h-3.5" /> Print
               </button>
             </div>
           </div>
 
-          <textarea
-            value={finalReport}
-            onChange={(e) => setFinalReport(e.target.value)}
-            placeholder="МЕДИЦИНСКИ ИЗВЕШТАЈ"
-            className="w-full flex-1 min-h-[420px] bg-slate-50/40 border border-slate-300 focus:border-blue-500 focus:bg-white rounded-md p-4 text-[14px] font-sans text-slate-800 leading-7 tracking-normal resize-none focus:outline-none"
-          />
+          <div className="flex-1 overflow-y-auto max-h-[640px] bg-white border border-black p-3 text-black text-[10px] leading-tight font-sans shadow-sm">
+            <div className="flex items-center mb-1.5 font-bold text-[10px]">
+              <span>УПАТ БР.</span>
+              <span className="ml-1.5 border border-black h-4 w-44 px-1.5 font-mono text-[10px] flex items-center">
+                {analysisResult?.study_id || ''}
+              </span>
+            </div>
+
+            <div className="border border-black p-1.5 mb-1.5 space-y-1">
+              <div className="flex items-end">
+                <span className="whitespace-nowrap mr-1">Здравствена установа</span>
+                <span className="flex-1 border-b border-black font-semibold px-1 truncate">
+                  {analysisResult ? 'ЈЗУ / ПЗУ Оддел за радиологија — MedAI' : ''}
+                </span>
+              </div>
+              <div className="flex items-end gap-2">
+                <div className="flex items-end flex-1">
+                  <span className="whitespace-nowrap mr-1">Место, Општина</span>
+                  <span className="flex-1 border-b border-black font-semibold px-1">
+                    {analysisResult ? 'Скопје' : ''}
+                  </span>
+                </div>
+                <div className="flex items-end flex-1">
+                  <span className="whitespace-nowrap mr-1">Специјалност</span>
+                  <span className="flex-1 border-b border-black font-semibold px-1">
+                    {analysisResult ? 'Радиодијагностика' : ''}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="border border-black p-1.5 mb-1.5">
+              <div className="font-bold text-[9.5px] uppercase mb-1">ПОДАТОЦИ ЗА ПАЦИЕНТОТ</div>
+              <div className="grid grid-cols-2 gap-x-2 gap-y-1 text-[9.5px]">
+                <div className="flex items-end">
+                  <span className="whitespace-nowrap mr-1">Име и Презиме</span>
+                  <span className="flex-1 border-b border-black font-semibold px-1 truncate">
+                    {analysisResult && anonymizeHeader ? 'АНОНИМИЗИРАН (GDPR)' : ''}
+                  </span>
+                </div>
+                <div className="flex items-center">
+                  <span className="whitespace-nowrap mr-1">ЕЗБО/ЕМБГ</span>
+                  <span className="inline-flex">
+                    {Array.from({ length: 13 }).map((_, idx) => (
+                      <span
+                        key={idx}
+                        className="w-2.5 h-3 border border-black border-r-0 last:border-r inline-block"
+                      />
+                    ))}
+                  </span>
+                </div>
+                <div className="flex items-center">
+                  <span className="whitespace-nowrap mr-1">Датум на раѓање</span>
+                  <span className="inline-flex">
+                    {Array.from({ length: 8 }).map((_, idx) => (
+                      <span
+                        key={idx}
+                        className="w-2.5 h-3 border border-black border-r-0 last:border-r inline-block"
+                      />
+                    ))}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="inline-flex items-center">
+                    Новороденче <span className="w-2.5 h-2.5 border border-black ml-1 inline-block" />
+                  </span>
+                  <span className="inline-flex items-center">
+                    Странски осиг. <span className="w-2.5 h-2.5 border border-black ml-1 inline-block" />
+                  </span>
+                </div>
+                <div className="flex items-end">
+                  <span className="whitespace-nowrap mr-1">Држава на осиг.</span>
+                  <span className="flex-1 border-b border-black font-semibold px-1">
+                    {analysisResult ? 'РС Македонија' : ''}
+                  </span>
+                </div>
+                <div className="flex items-end">
+                  <span className="whitespace-nowrap mr-1">ЕНИС / Бр. на осиг.</span>
+                  <span className="flex-1 border-b border-black" />
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-12 items-center gap-1 mb-1.5">
+              <div className="col-span-4 font-bold text-[8.5px] leading-tight">
+                СПЕЦИЈАЛИСТИЧКИ /<br />
+                СУПСПЕЦИЈАЛИСТИЧКИ /<br />
+                ИНТЕРСПЕЦИЈАЛИСТИЧКИ<br />
+                ПРЕГЛЕД
+              </div>
+              <div className="col-span-3 text-center font-bold text-sm tracking-wide">
+                ИЗВЕШТАЈ
+              </div>
+              <div className="col-span-5">
+                <table className="w-full border-collapse text-[8.5px]">
+                  <tbody>
+                    <tr>
+                      <td className="border border-black px-1 text-center font-bold w-5">1</td>
+                      <td className="border border-black px-1">Специјалист / супспецијалист</td>
+                    </tr>
+                    <tr>
+                      <td className="border border-black px-1 text-center font-bold">1A</td>
+                      <td className="border border-black px-1">Избран лекар гинеколог</td>
+                    </tr>
+                    <tr>
+                      <td className="border border-black px-1 text-center font-bold">2</td>
+                      <td className="border border-black px-1">Дијагностичка лабораторија</td>
+                    </tr>
+                    <tr className="font-bold">
+                      <td className="border border-black px-1 text-center">3 ✓</td>
+                      <td className="border border-black px-1">Дијагностичка процедура</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <table className="w-full border-collapse text-[9px] mb-1.5">
+              <thead>
+                <tr>
+                  <th className="border border-black px-1.5 py-0.5 text-left w-[24%]">Дијагноза по МКБ 10</th>
+                  <th className="border border-black px-1.5 py-0.5 text-left w-[20%]">Шифра по МКБ 10</th>
+                  <th className="border border-black px-1.5 py-0.5 text-left">Опис на МКБ 10</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td className="border border-black px-1.5 py-0.5 font-semibold">Упатна / Работна:</td>
+                  <td className="border border-black px-1.5 py-0.5 font-bold">
+                    {analysisResult ? previewMkb.code : ''}
+                  </td>
+                  <td className="border border-black px-1.5 py-0.5">
+                    {analysisResult ? previewMkb.desc : ''}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+
+            <div className="border border-black mb-1.5">
+              <div className="border-b border-black px-1.5 py-0.5 font-bold text-[9.5px] flex justify-between">
+                <span>Анамнеза и наод:</span>
+                <span>{analysisResult?.birads?.code || ''}</span>
+              </div>
+              <textarea
+                value={finalReport}
+                onChange={(e) => setFinalReport(e.target.value)}
+                placeholder="Кликнете на 'Генерирај конечен извештај' за да се пополни Анамнеза и наод..."
+                className="w-full min-h-[195px] p-2 text-[11px] font-sans text-black bg-white leading-relaxed resize-y focus:outline-none"
+              />
+            </div>
+
+            <table className="w-full border-collapse text-[8.5px] mb-1.5">
+              <thead>
+                <tr>
+                  <th className="border border-black px-1 py-0.5 text-left w-[32%]">Аплицирана терапија Генерика</th>
+                  <th className="border border-black px-1 py-0.5 text-left w-[52%]">Форма и јачина, сигнатура, времетраење</th>
+                  <th className="border border-black px-1 py-0.5 text-left w-[16%]">Поз.листа (Д/Н)</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td className="border border-black px-1 py-0.5">/</td>
+                  <td className="border border-black px-1 py-0.5">Не е аплицирана терапија</td>
+                  <td className="border border-black px-1 py-0.5">/</td>
+                </tr>
+              </tbody>
+            </table>
+
+            <div className="border border-black p-1.5 mb-1.5 text-[9px]">
+              <div className="font-bold mb-0.5">Упатство за понатамошно лекување</div>
+              <div className="min-h-[24px]">{previewFurtherText}</div>
+            </div>
+
+            <table className="w-full border-collapse text-[8.5px] mb-1.5">
+              <tbody>
+                <tr>
+                  <td rowSpan={2} className="border border-black px-1 py-0.5 font-bold w-[16%]">
+                    Препораки:
+                  </td>
+                  <td className="border border-black px-1 py-0.5 w-[28%]">
+                    <span className="inline-block w-2.5 h-2.5 border border-black mr-1 align-middle" />
+                    Боледување
+                  </td>
+                  <td className="border border-black px-1 py-0.5 w-[28%]">Денови, месеци: ____</td>
+                  <td className="border border-black px-1 py-0.5 w-[28%]">Шифра: ________</td>
+                </tr>
+                <tr>
+                  <td className="border border-black px-1 py-0.5">
+                    <span className="inline-flex items-center justify-center w-2.5 h-2.5 border border-black mr-1 align-middle text-[8px] font-bold">
+                      {analysisResult?.classification === 'benign' ? '✓' : ''}
+                    </span>
+                    Контролен преглед
+                  </td>
+                  <td className="border border-black px-1 py-0.5">
+                    <span className="inline-block w-2.5 h-2.5 border border-black mr-1 align-middle" />
+                    Ортопедско помагало
+                  </td>
+                  <td className="border border-black px-1 py-0.5">
+                    <span className="inline-flex items-center justify-center w-2.5 h-2.5 border border-black mr-1 align-middle text-[8px] font-bold">
+                      {analysisResult?.classification === 'malignant' ? '✓' : ''}
+                    </span>
+                    Конзилиум
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+
+            <div className="flex justify-between items-end mt-3 pt-1 text-[9px]">
+              <div className="space-y-1">
+                <div><strong>Датум на извештај:</strong> {todayStr}</div>
+                <div><strong>Лекар:</strong> Спец. радиолог</div>
+              </div>
+              <div className="font-bold pb-2">М.П.</div>
+              <div className="w-36 text-center">
+                <div className="h-5" />
+                <div className="border-t border-black pt-0.5 text-[8px]">Име и презиме / Факсимил</div>
+              </div>
+            </div>
+
+            <div className="mt-2 pt-1 border-t border-black flex justify-between items-start text-[7.5px] leading-tight">
+              <span>
+                <strong>Напомена:</strong> Осигуреното лице е должно во рок од 3 дена по извршениот специјалистичко консултативен преглед во здравствената установа од секундарно или терциерно ниво да го посети избраниот лекар со медицинската документација, со цел остварување на правата од задолжителното здравствено осигурување
+              </span>
+              <span className="font-bold whitespace-nowrap ml-2">ФЗОРСМ - Образец СИ</span>
+            </div>
+          </div>
 
           <p className="mt-2.5 text-[11px] text-slate-500 flex items-center gap-1.5">
             <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
