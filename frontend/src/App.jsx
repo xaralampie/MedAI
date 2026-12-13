@@ -3,7 +3,7 @@ import {
   Upload, Activity, FileText, Layers, Eye, EyeOff,
   AlertTriangle, Mic, Square, ZoomIn, ZoomOut, RotateCcw,
   Download, Sparkles, Sliders, Copy, Check, Loader2, Printer,
-  ShieldCheck, Crosshair, Search, Database, UserPlus
+  ShieldCheck, Crosshair, Search, UserPlus
 } from 'lucide-react';
 
 const CLASS_BADGES = {
@@ -28,6 +28,11 @@ const extractBirthDateFromEmbg = (embg) => {
   const yearPart = parseInt(embg.slice(4, 7), 10);
   const year = yearPart >= 900 ? `1${embg.slice(4, 7)}` : `2${embg.slice(4, 7)}`;
   return `${day}.${month}.${year}`;
+};
+
+const maskEmbgStars = (embg) => {
+  const digits = (embg || '').replace(/\D/g, '').slice(0, 13);
+  return '*'.repeat(digits.length);
 };
 
 export default function App() {
@@ -67,8 +72,6 @@ export default function App() {
 
   const [finalReport, setFinalReport] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
-  const [isSavingReport, setIsSavingReport] = useState(false);
-  const [reportSavedBanner, setReportSavedBanner] = useState(false);
   const [copied, setCopied] = useState(false);
 
   const [showMask, setShowMask] = useState(true);
@@ -77,6 +80,7 @@ export default function App() {
 
   const cachedImageRef = useRef({ key: '', dataUrl: '' });
   const searchBoxRef = useRef(null);
+  const isManualEditRef = useRef(false);
 
   const apiBase = window.location.port === '5173' ? 'http://127.0.0.1:8000' : '';
 
@@ -118,7 +122,6 @@ export default function App() {
     loadStudiesForPatient(selectedPatientId);
   }, [selectedPatientId]);
 
-  // Затворање на dropdown при клик надвор
   useEffect(() => {
     const handleClickOutside = (e) => {
       if (searchBoxRef.current && !searchBoxRef.current.contains(e.target)) {
@@ -129,7 +132,6 @@ export default function App() {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // Пребарување по ЕМБГ или Име и презиме
   useEffect(() => {
     const trimmed = searchQuery.trim();
     if (!trimmed) {
@@ -158,6 +160,121 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [searchQuery]);
 
+  const getMkbInfo = (cls) => {
+    const mkbMap = {
+      malignant: {
+        code: 'N63 / D48.6',
+        desc: 'Неспецифицирана грутка во дојка / Неоплазма со несигурно однесување (Суспектен малигнитет)'
+      },
+      benign: {
+        code: 'N60.2 / D24',
+        desc: 'Фиброаденоза на дојка / Бенигна неоплазма на дојка'
+      },
+      normal: {
+        code: 'Z01.8',
+        desc: 'Друг специфициран специјален преглед (Уреден ултразвучен наод)'
+      }
+    };
+    return mkbMap[cls] || {
+      code: 'N64.9',
+      desc: 'Нарушување на дојка, неспецифицирано'
+    };
+  };
+
+  const getRecommendationText = (cls) => {
+    const clinicalRecommendations = {
+      malignant:
+        'Индицирана е коре-иглена биопсија (Core Needle Biopsy - CNB) под ултразвучна контрола за хистопатолошка верификација и понатамошна евалуација од онколошки конзилиум.',
+      benign:
+        'Се препорачува контролен ултразвучен преглед за 6 месеци заради следење на морфолошката стабилност на промената.',
+      normal:
+        'Уреден ултрасонографски наод. Се препорачува редовна годишна скрининг контрола согласно возраста.'
+    };
+    return (
+      clinicalRecommendations[cls] ||
+      'Потребна е корелација со клиничкиот преглед и дополнителна дијагностика по проценка на радиолог.'
+    );
+  };
+
+  const formatClinicalReport = (aiGeneratedText, analysis, customNotes = null) => {
+    const cleanAiText = (aiGeneratedText || '').trim();
+    if (
+      cleanAiText.includes('УЛТРАЗВУЧЕН ПРЕГЛЕД НА ДОЈКИ') ||
+      cleanAiText.includes('ЗАКЛУЧОК (ACR BI-RADS)') ||
+      cleanAiText.includes('Техника на преглед:')
+    ) {
+      return cleanAiText;
+    }
+
+    const biradsCode = analysis?.birads?.code || 'BI-RADS 0';
+    const biradsLabel = analysis?.birads?.label || '';
+    const dimensions = analysis?.lesion_dimensions || 'Не се дефинирани';
+    const coverage = (analysis?.mask_coverage_pct || 0).toFixed(1);
+    const mkb = getMkbInfo(analysis?.classification);
+    const recommendation = getRecommendationText(analysis?.classification);
+
+    const findingBody = (cleanAiText || analysis?.initial_draft || '').trim();
+    const trimmedNotes = (customNotes !== null ? customNotes : doctorNotes || '').trim();
+    const notesBlock = trimmedNotes
+      ? `\n\nКлиничка опсервација на радиологот:\n${trimmedNotes}`
+      : '';
+
+    return [
+      `УЛТРАЗВУЧЕН ПРЕГЛЕД НА ДОЈКИ И АКСИЛИ`,
+      ``,
+      `Техника на преглед: Прегледот е изведен во реално време со високофреквентна линеарна сонда (7.5–14 MHz) во B-mode, со компјутерска морфометриска асистенција.`,
+      ``,
+      `Наод:`,
+      `${findingBody}${notesBlock}`,
+      ``,
+      `Димензии на лезијата: ${dimensions} (сегментирана површина: ${coverage}%).`,
+      ``,
+      `Заклучок (ACR BI-RADS):`,
+      `${biradsCode}${biradsLabel ? ` (${biradsLabel})` : ''} — МКБ-10: ${mkb.code}.`,
+      ``,
+      `Препорака:`,
+      `${recommendation}`
+    ].join('\n');
+  };
+
+  const saveReportToDatabase = async (reportTextToSave, targetStudyId = null, targetPatientId = null) => {
+    const sid = targetStudyId || analysisResult?.study_id;
+    const pid = targetPatientId || selectedPatientId;
+    if (!sid || !reportTextToSave || !reportTextToSave.trim()) return;
+
+    try {
+      const currentPatient = patients.find((p) => String(p.id) === String(pid));
+      await fetch(`${apiBase}/api/reports/save`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          study_id: sid,
+          patient_id: currentPatient ? currentPatient.id : null,
+          embg: currentPatient?.embg || null,
+          full_name: currentPatient?.full_name || null,
+          birth_date: currentPatient?.birth_date || null,
+          doctor_notes: doctorNotes.trim(),
+          final_report: reportTextToSave.trim()
+        })
+      });
+      await loadStudiesForPatient(pid);
+    } catch (err) {
+      console.error('Автоматско зачувување:', err);
+    }
+  };
+
+  // Автоматско зачувување при рачно уредување на текстот во Образец СИ
+  useEffect(() => {
+    if (!isManualEditRef.current || !analysisResult?.study_id || !finalReport.trim()) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      isManualEditRef.current = false;
+      saveReportToDatabase(finalReport);
+    }, 900);
+    return () => clearTimeout(timer);
+  }, [finalReport]);
+
   const handleOpenStudy = async (studyId, overridePatientId = null) => {
     try {
       const res = await fetch(`${apiBase}/api/studies/${studyId}`);
@@ -167,21 +284,35 @@ export default function App() {
 
       const data = await res.json();
       const result = data.result || {};
+      const resolvedPatientId = overridePatientId
+        ? String(overridePatientId)
+        : data.patient_id
+        ? String(data.patient_id)
+        : selectedPatientId;
 
-      if (overridePatientId) {
-        setSelectedPatientId(String(overridePatientId));
-      } else if (data.patient_id) {
-        setSelectedPatientId(String(data.patient_id));
+      if (resolvedPatientId) {
+        setSelectedPatientId(resolvedPatientId);
       }
 
+      const savedNotes = data.doctor_notes || '';
+      const storedReport = (data.final_report || '').trim();
+      const fullReport = storedReport
+        ? formatClinicalReport(storedReport, result, savedNotes)
+        : formatClinicalReport('', result, savedNotes);
+
+      isManualEditRef.current = false;
       setAnalysisResult(result);
-      setFinalReport(data.final_report || '');
-      setDoctorNotes(data.doctor_notes || '');
-      setReportSavedBanner(Boolean(data.final_report));
+      setDoctorNotes(savedNotes);
+      setFinalReport(fullReport);
       setXaiMetrics(null);
       setShowMask(true);
       setZoom(1);
       setShowSearchDropdown(false);
+
+      // Ако претходно бил само нацрт без зачуван извештај, веднаш го зачувуваме целосниот во база
+      if (!storedReport && fullReport) {
+        saveReportToDatabase(fullReport, result.study_id || studyId, resolvedPatientId);
+      }
 
       setPreviewUrl(
         result.original_image_url
@@ -419,7 +550,6 @@ export default function App() {
     setXaiMetrics(null);
     setCaliperBox(null);
     setFinalReport('');
-    setReportSavedBanner(false);
     setZoom(1);
   };
 
@@ -427,7 +557,6 @@ export default function App() {
     if (!selectedFile || !selectedPatientId) return;
 
     setIsAnalyzing(true);
-    setReportSavedBanner(false);
     try {
       const formData = new FormData();
       formData.append('image', selectedFile);
@@ -509,132 +638,23 @@ export default function App() {
     }
   };
 
-  const getMkbInfo = (cls) => {
-    const mkbMap = {
-      malignant: {
-        code: 'N63 / D48.6',
-        desc: 'Неспецифицирана грутка во дојка / Неоплазма со несигурно однесување (Суспектен малигнитет)'
-      },
-      benign: {
-        code: 'N60.2 / D24',
-        desc: 'Фиброаденоза на дојка / Бенигна неоплазма на дојка'
-      },
-      normal: {
-        code: 'Z01.8',
-        desc: 'Друг специфициран специјален преглед (Уреден ултразвучен наод)'
-      }
-    };
-    return mkbMap[cls] || {
-      code: 'N64.9',
-      desc: 'Нарушување на дојка, неспецифицирано'
-    };
-  };
-
-  const getRecommendationText = (cls) => {
-    const clinicalRecommendations = {
-      malignant:
-        'Индицирана е коре-иглена биопсија (Core Needle Biopsy - CNB) под ултразвучна контрола за хистопатолошка верификација и понатамошна евалуација од онколошки конзилиум.',
-      benign:
-        'Се препорачува контролен ултразвучен преглед за 6 месеци заради следење на морфолошката стабилност на промената.',
-      normal:
-        'Уреден ултрасонографски наод. Се препорачува редовна годишна скрининг контрола согласно возраста.'
-    };
-    return (
-      clinicalRecommendations[cls] ||
-      'Потребна е корелација со клиничкиот преглед и дополнителна дијагностика по проценка на радиолог.'
-    );
-  };
-
-  const formatClinicalReport = (aiGeneratedText, analysis) => {
-    const cleanAiText = (aiGeneratedText || '').trim();
-    if (
-      cleanAiText.includes('УЛТРАЗВУЧЕН ПРЕГЛЕД НА ДОЈКИ') ||
-      cleanAiText.includes('ЗАКЛУЧОК (ACR BI-RADS)') ||
-      cleanAiText.includes('Техника на преглед:')
-    ) {
-      return cleanAiText;
-    }
-
-    const biradsCode = analysis?.birads?.code || 'BI-RADS 0';
-    const biradsLabel = analysis?.birads?.label || '';
-    const dimensions = analysis?.lesion_dimensions || 'Не се дефинирани';
-    const coverage = (analysis?.mask_coverage_pct || 0).toFixed(1);
-    const mkb = getMkbInfo(analysis?.classification);
-    const recommendation = getRecommendationText(analysis?.classification);
-
-    const findingBody = (cleanAiText || analysis?.initial_draft || '').trim();
-    const trimmedNotes = (doctorNotes || '').trim();
-    const notesBlock = trimmedNotes
-      ? `\n\nКлиничка опсервација на радиологот:\n${trimmedNotes}`
-      : '';
-
-    return [
-      `УЛТРАЗВУЧЕН ПРЕГЛЕД НА ДОЈКИ И АКСИЛИ`,
-      ``,
-      `Техника на преглед: Прегледот е изведен во реално време со високофреквентна линеарна сонда (7.5–14 MHz) во B-mode, со компјутерска морфометриска асистенција.`,
-      ``,
-      `Наод:`,
-      `${findingBody}${notesBlock}`,
-      ``,
-      `Димензии на лезијата: ${dimensions} (сегментирана површина: ${coverage}%).`,
-      ``,
-      `Заклучок (ACR BI-RADS):`,
-      `${biradsCode}${biradsLabel ? ` (${biradsLabel})` : ''} — МКБ-10: ${mkb.code}.`,
-      ``,
-      `Препорака:`,
-      `${recommendation}`
-    ].join('\n');
-  };
-
-  const saveReportToDatabase = async (reportTextToSave) => {
-    if (!analysisResult?.study_id || !reportTextToSave.trim()) return;
-    setIsSavingReport(true);
-    try {
-      const currentPatient = patients.find((p) => String(p.id) === String(selectedPatientId));
-      const res = await fetch(`${apiBase}/api/reports/save`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          study_id: analysisResult.study_id,
-          patient_id: currentPatient ? currentPatient.id : null,
-          embg: currentPatient?.embg || null,
-          full_name: currentPatient?.full_name || null,
-          birth_date: currentPatient?.birth_date || null,
-          doctor_notes: doctorNotes.trim(),
-          final_report: reportTextToSave.trim()
-        })
-      });
-
-      if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        throw new Error(errData.detail || 'Грешка при зачувување на извештајот.');
-      }
-
-      setReportSavedBanner(true);
-      await loadStudiesForPatient(selectedPatientId);
-    } catch (err) {
-      alert(err.message);
-    } finally {
-      setIsSavingReport(false);
-    }
-  };
-
   const handleGenerateFinalReport = async () => {
     if (!analysisResult) return;
 
+    isManualEditRef.current = false;
     const instantDraft = formatClinicalReport('', analysisResult);
     setFinalReport(instantDraft);
-    setReportSavedBanner(false);
 
     const hasDoctorNotes = Boolean((doctorNotes || '').trim());
     if (!hasDoctorNotes) {
-      await saveReportToDatabase(instantDraft);
+      setIsGenerating(false);
+      saveReportToDatabase(instantDraft);
       return;
     }
 
     setIsGenerating(true);
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 6000);
+    const timeoutId = setTimeout(() => controller.abort(), 4500);
 
     try {
       const res = await fetch(`${apiBase}/api/generate-report`, {
@@ -654,22 +674,23 @@ export default function App() {
         })
       });
       clearTimeout(timeoutId);
+
       if (res.ok) {
         const data = await res.json();
-        if (data?.final_report) {
-          const formatted = formatClinicalReport(data.final_report, analysisResult);
-          setFinalReport(formatted);
-          setReportSavedBanner(true);
-          await loadStudiesForPatient(selectedPatientId);
-        }
+        const finalText = data?.final_report
+          ? formatClinicalReport(data.final_report, analysisResult)
+          : instantDraft;
+        setFinalReport(finalText);
+        setIsGenerating(false);
+        saveReportToDatabase(finalText);
       } else {
-        await saveReportToDatabase(instantDraft);
+        setIsGenerating(false);
+        saveReportToDatabase(instantDraft);
       }
     } catch {
       clearTimeout(timeoutId);
-      await saveReportToDatabase(instantDraft);
-    } finally {
       setIsGenerating(false);
+      saveReportToDatabase(instantDraft);
     }
   };
 
@@ -836,9 +857,10 @@ export default function App() {
       ? 'АНОНИМИЗИРАН ПАЦИЕНТ (GDPR)'
       : activePatient?.full_name || '';
 
-    const embgDigits = (activePatient?.embg || '').replace(/\D/g, '').slice(0, 13);
+    const rawEmbg = (activePatient?.embg || '').replace(/\D/g, '').slice(0, 13);
+    const maskedEmbgChars = maskEmbgStars(rawEmbg);
     const birthRaw =
-      activePatient?.birth_date || extractBirthDateFromEmbg(embgDigits) || '';
+      activePatient?.birth_date || extractBirthDateFromEmbg(rawEmbg) || '';
     const birthDigits = birthRaw.replace(/\D/g, '').slice(0, 8);
 
     const recommendationMatch = finalReport.match(/Препорака:\s*([\s\S]*)$/);
@@ -852,10 +874,10 @@ export default function App() {
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;');
 
-    const renderDigitBoxes = (count, digitsStr) =>
+    const renderDigitBoxes = (count, charsStr) =>
       Array.from({ length: count })
         .map((_, i) => {
-          const ch = digitsStr[i] || '';
+          const ch = charsStr[i] || '';
           return mode === 'word'
             ? `[${ch || ' '}]`
             : `<span class="digit-box">${escapeHtml(ch)}</span>`;
@@ -1223,7 +1245,7 @@ export default function App() {
         <div class="col-half">
           <div class="line-row">
             <span class="lbl">ЕЗБО/ЕМБГ</span>
-            <span class="digit-boxes">${renderDigitBoxes(13, embgDigits)}</span>
+            <span class="digit-boxes">${renderDigitBoxes(13, maskedEmbgChars)}</span>
           </div>
           <div class="line-row">
             <span class="lbl">Новороденче</span>
@@ -1484,9 +1506,10 @@ export default function App() {
     : '';
   const todayStr = new Date().toLocaleDateString('mk-MK');
   const activePatient = patients.find((p) => String(p.id) === String(selectedPatientId));
-  const activeEmbgDigits = (activePatient?.embg || '').replace(/\D/g, '').slice(0, 13);
+  const rawActiveEmbg = (activePatient?.embg || '').replace(/\D/g, '').slice(0, 13);
+  const activeMaskedEmbg = maskEmbgStars(rawActiveEmbg);
   const activeBirthDigits = (
-    activePatient?.birth_date || extractBirthDateFromEmbg(activeEmbgDigits) || ''
+    activePatient?.birth_date || extractBirthDateFromEmbg(rawActiveEmbg) || ''
   )
     .replace(/\D/g, '')
     .slice(0, 8);
@@ -1540,7 +1563,7 @@ export default function App() {
                           {p.full_name}
                         </div>
                         <div className="text-[11px] font-mono text-slate-500">
-                          {p.embg ? `ЕМБГ: ${p.embg}` : p.patient_code}
+                          {p.embg ? `ЕМБГ: ${maskEmbgStars(p.embg)}` : p.patient_code}
                           {p.birth_date ? ` • Род. ${p.birth_date}` : ''}
                         </div>
                       </div>
@@ -1613,7 +1636,7 @@ export default function App() {
                 <option value="">Избери пациент...</option>
                 {patients.map((patient) => (
                   <option key={patient.id} value={patient.id}>
-                    {patient.full_name} {patient.embg ? `(${patient.embg})` : `(${patient.patient_code})`}
+                    {patient.full_name} {patient.embg ? `(${maskEmbgStars(patient.embg)})` : `(${patient.patient_code})`}
                   </option>
                 ))}
               </select>
@@ -1650,13 +1673,14 @@ export default function App() {
                       ЕМБГ (13 цифри)
                     </label>
                     <input
-                      type="text"
+                      type="password"
                       inputMode="numeric"
+                      autoComplete="off"
                       maxLength={13}
                       value={newPatientEmbg}
                       onChange={(e) => setNewPatientEmbg(e.target.value.replace(/\D/g, ''))}
-                      placeholder="1408978450012"
-                      className="w-full border border-slate-300 rounded px-2 py-1.5 text-xs font-mono bg-white"
+                      placeholder="*************"
+                      className="w-full border border-slate-300 rounded px-2 py-1.5 text-xs font-mono tracking-widest bg-white"
                     />
                     {newPatientEmbg.length > 0 && newPatientEmbg.length !== 13 && (
                       <span className="text-[10px] text-amber-600">
@@ -2165,20 +2189,6 @@ export default function App() {
 
             <div className="flex items-center gap-1 flex-wrap">
               <button
-                onClick={() => saveReportToDatabase(finalReport)}
-                disabled={!finalReport || !analysisResult || isSavingReport}
-                className="text-xs border border-slate-800 bg-slate-800 hover:bg-slate-900 disabled:opacity-40 text-white px-2.5 py-1 rounded flex items-center gap-1 font-medium"
-                title="Зачувај во база на пациенти"
-              >
-                {isSavingReport ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Database className="w-3.5 h-3.5" />
-                )}
-                {reportSavedBanner ? 'Зачувано ✓' : 'Зачувај во база'}
-              </button>
-
-              <button
                 onClick={handleCopyReport}
                 disabled={!finalReport}
                 className="text-xs border border-slate-300 hover:bg-slate-50 disabled:opacity-40 text-slate-700 px-2 py-1 rounded flex items-center gap-1"
@@ -2277,7 +2287,7 @@ export default function App() {
                         key={idx}
                         className="w-2.5 h-3 border border-black border-r-0 last:border-r inline-flex items-center justify-center text-[8px] font-bold"
                       >
-                        {activeEmbgDigits[idx] || ''}
+                        {activeMaskedEmbg[idx] || ''}
                       </span>
                     ))}
                   </span>
@@ -2381,8 +2391,8 @@ export default function App() {
               <textarea
                 value={finalReport}
                 onChange={(e) => {
+                  isManualEditRef.current = true;
                   setFinalReport(e.target.value);
-                  setReportSavedBanner(false);
                 }}
                 placeholder="Кликнете на 'Генерирај конечен извештај' за да се пополни Анамнеза и наод..."
                 className="w-full min-h-[195px] p-2 text-[11px] font-sans text-black bg-white leading-relaxed resize-y focus:outline-none"
