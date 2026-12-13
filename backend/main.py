@@ -2,16 +2,16 @@ import os
 import uuid
 import shutil
 from pathlib import Path
+from typing import Optional, List, Dict, Any
 from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from backend.ai_bridge import analyze_ultrasound, transcribe_audio, generate_final_report
 
 app = FastAPI(title="MedAI Ultrasound API")
-
-from fastapi.middleware.cors import CORSMiddleware
 
 app.add_middleware(
     CORSMiddleware,
@@ -34,6 +34,10 @@ class ReportRequest(BaseModel):
     confidence: float
     initial_draft: str
     doctor_notes: str = ""
+    lesion_dimensions: Optional[str] = None
+    mask_coverage_pct: Optional[float] = 0.0
+    birads: Optional[Dict[str, Any]] = None
+    xai_metrics: Optional[List[Dict[str, Any]]] = None
 
 
 @app.post("/api/analyze-image")
