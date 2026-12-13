@@ -2,7 +2,8 @@ import React, { useState, useRef, useEffect } from 'react';
 import {
   Upload, Activity, FileText, Layers, Eye, EyeOff,
   AlertTriangle, Mic, Square, ZoomIn, ZoomOut, RotateCcw,
-  Download, Sparkles, Sliders, Copy, Check, Loader2, Printer, ShieldCheck, Crosshair
+  Download, Sparkles, Sliders, Copy, Check, Loader2, Printer,
+  ShieldCheck, Crosshair, Search, Database, UserPlus
 } from 'lucide-react';
 
 const CLASS_BADGES = {
@@ -20,12 +21,34 @@ const CLASS_BADGES = {
   }
 };
 
+const extractBirthDateFromEmbg = (embg) => {
+  if (!embg || !/^\d{13}$/.test(embg)) return '';
+  const day = embg.slice(0, 2);
+  const month = embg.slice(2, 4);
+  const yearPart = parseInt(embg.slice(4, 7), 10);
+  const year = yearPart >= 900 ? `1${embg.slice(4, 7)}` : `2${embg.slice(4, 7)}`;
+  return `${day}.${month}.${year}`;
+};
+
 export default function App() {
   const [selectedFile, setSelectedFile] = useState(null);
   const [patients, setPatients] = useState([]);
   const [selectedPatientId, setSelectedPatientId] = useState('');
   const [patientStudies, setPatientStudies] = useState([]);
   const [isLoadingStudies, setIsLoadingStudies] = useState(false);
+
+  // Пребарување во хедер
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState([]);
+  const [isSearching, setIsSearching] = useState(false);
+  const [showSearchDropdown, setShowSearchDropdown] = useState(false);
+
+  // Форма за нов пациент / ЕМБГ
+  const [showNewPatientForm, setShowNewPatientForm] = useState(false);
+  const [newPatientName, setNewPatientName] = useState('');
+  const [newPatientEmbg, setNewPatientEmbg] = useState('');
+  const [isCreatingPatient, setIsCreatingPatient] = useState(false);
+
   const [previewUrl, setPreviewUrl] = useState('');
   const [maskUrl, setMaskUrl] = useState('');
   const [isAnalyzing, setIsAnalyzing] = useState(false);
@@ -44,6 +67,8 @@ export default function App() {
 
   const [finalReport, setFinalReport] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
+  const [isSavingReport, setIsSavingReport] = useState(false);
+  const [reportSavedBanner, setReportSavedBanner] = useState(false);
   const [copied, setCopied] = useState(false);
 
   const [showMask, setShowMask] = useState(true);
@@ -51,60 +76,91 @@ export default function App() {
   const [zoom, setZoom] = useState(1);
 
   const cachedImageRef = useRef({ key: '', dataUrl: '' });
+  const searchBoxRef = useRef(null);
 
   const apiBase = window.location.port === '5173' ? 'http://127.0.0.1:8000' : '';
 
+  const loadPatients = async () => {
+    try {
+      const res = await fetch(`${apiBase}/api/patients`);
+      if (!res.ok) return;
+      const data = await res.json();
+      setPatients(data);
+    } catch (err) {
+      console.error('Грешка при вчитување пациенти:', err);
+    }
+  };
+
+  const loadStudiesForPatient = async (patientId) => {
+    if (!patientId) {
+      setPatientStudies([]);
+      return;
+    }
+    setIsLoadingStudies(true);
+    try {
+      const res = await fetch(`${apiBase}/api/patients/${patientId}/studies`);
+      if (!res.ok) throw new Error('Грешка при вчитување на историјата.');
+      const data = await res.json();
+      setPatientStudies(data);
+    } catch (err) {
+      console.error(err);
+      setPatientStudies([]);
+    } finally {
+      setIsLoadingStudies(false);
+    }
+  };
+
   useEffect(() => {
-    const loadPatients = async () => {
-      try {
-        const res = await fetch(`${apiBase}/api/patients`);
-        if (!res.ok) return;
-
-        const data = await res.json();
-        setPatients(data);
-      } catch (err) {
-        console.error('Грешка при вчитување пациенти:', err);
-      }
-    };
-
     loadPatients();
   }, []);
 
   useEffect(() => {
-    if (!selectedPatientId) {
-      setPatientStudies([]);
+    loadStudiesForPatient(selectedPatientId);
+  }, [selectedPatientId]);
+
+  // Затворање на dropdown при клик надвор
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (searchBoxRef.current && !searchBoxRef.current.contains(e.target)) {
+        setShowSearchDropdown(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  // Пребарување по ЕМБГ или Име и презиме
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (!trimmed) {
+      setSearchResults([]);
       return;
     }
 
-    const loadStudies = async () => {
-      setIsLoadingStudies(true);
-
+    const timer = setTimeout(async () => {
+      setIsSearching(true);
       try {
         const res = await fetch(
-          `${apiBase}/api/patients/${selectedPatientId}/studies`
+          `${apiBase}/api/patients/search?q=${encodeURIComponent(trimmed)}`
         );
-
-        if (!res.ok) {
-          throw new Error('Грешка при вчитување на историјата.');
+        if (res.ok) {
+          const data = await res.json();
+          setSearchResults(data);
+          setShowSearchDropdown(true);
         }
-
-        const data = await res.json();
-        setPatientStudies(data);
       } catch (err) {
         console.error(err);
-        setPatientStudies([]);
       } finally {
-        setIsLoadingStudies(false);
+        setIsSearching(false);
       }
-    };
+    }, 220);
 
-    loadStudies();
-  }, [selectedPatientId]);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
 
-  const handleOpenStudy = async (studyId) => {
+  const handleOpenStudy = async (studyId, overridePatientId = null) => {
     try {
       const res = await fetch(`${apiBase}/api/studies/${studyId}`);
-
       if (!res.ok) {
         throw new Error('Не може да се отвори старата анализа.');
       }
@@ -112,12 +168,20 @@ export default function App() {
       const data = await res.json();
       const result = data.result || {};
 
+      if (overridePatientId) {
+        setSelectedPatientId(String(overridePatientId));
+      } else if (data.patient_id) {
+        setSelectedPatientId(String(data.patient_id));
+      }
+
       setAnalysisResult(result);
       setFinalReport(data.final_report || '');
-      setDoctorNotes('');
+      setDoctorNotes(data.doctor_notes || '');
+      setReportSavedBanner(Boolean(data.final_report));
       setXaiMetrics(null);
       setShowMask(true);
       setZoom(1);
+      setShowSearchDropdown(false);
 
       setPreviewUrl(
         result.original_image_url
@@ -135,11 +199,21 @@ export default function App() {
     }
   };
 
-  const handleCreatePatient = async () => {
-    const fullName = window.prompt('Внеси име и презиме на пациентот:');
+  const handleCreatePatient = async (e) => {
+    e.preventDefault();
+    const fullName = newPatientName.trim();
+    const cleanEmbg = newPatientEmbg.replace(/\s+/g, '');
 
-    if (!fullName || !fullName.trim()) return;
+    if (!fullName) {
+      alert('Внесете име и презиме на пациентот.');
+      return;
+    }
+    if (cleanEmbg && !/^\d{13}$/.test(cleanEmbg)) {
+      alert('ЕМБГ мора да содржи точно 13 цифри.');
+      return;
+    }
 
+    setIsCreatingPatient(true);
     try {
       const res = await fetch(`${apiBase}/api/patients`, {
         method: 'POST',
@@ -147,7 +221,9 @@ export default function App() {
           'Content-Type': 'application/json'
         },
         body: JSON.stringify({
-          full_name: fullName.trim()
+          full_name: fullName,
+          embg: cleanEmbg || null,
+          birth_date: extractBirthDateFromEmbg(cleanEmbg) || null
         })
       });
 
@@ -158,12 +234,20 @@ export default function App() {
 
       const patient = await res.json();
 
-      setPatients((prev) => [patient, ...prev]);
+      setPatients((prev) => {
+        const exists = prev.some((p) => p.id === patient.id);
+        return exists
+          ? prev.map((p) => (p.id === patient.id ? patient : p))
+          : [patient, ...prev];
+      });
       setSelectedPatientId(String(patient.id));
-
-      alert(`Пациентот е успешно креиран: ${patient.patient_code}`);
+      setNewPatientName('');
+      setNewPatientEmbg('');
+      setShowNewPatientForm(false);
     } catch (err) {
       alert(err.message);
+    } finally {
+      setIsCreatingPatient(false);
     }
   };
 
@@ -335,6 +419,7 @@ export default function App() {
     setXaiMetrics(null);
     setCaliperBox(null);
     setFinalReport('');
+    setReportSavedBanner(false);
     setZoom(1);
   };
 
@@ -342,6 +427,7 @@ export default function App() {
     if (!selectedFile || !selectedPatientId) return;
 
     setIsAnalyzing(true);
+    setReportSavedBanner(false);
     try {
       const formData = new FormData();
       formData.append('image', selectedFile);
@@ -361,6 +447,7 @@ export default function App() {
 
       setAnalysisResult(data);
       if (data.mask_url) setMaskUrl(`${apiBase}${data.mask_url}`);
+      await loadStudiesForPatient(selectedPatientId);
     } catch (err) {
       alert(err.message);
     } finally {
@@ -387,7 +474,7 @@ export default function App() {
 
       mediaRecorder.start();
       setIsRecording(true);
-    } catch (err) {
+    } catch {
       alert('Не може да се пристапи до микрофонот. Дозволи пристап во прелистувачот.');
     }
   };
@@ -499,14 +586,49 @@ export default function App() {
     ].join('\n');
   };
 
+  const saveReportToDatabase = async (reportTextToSave) => {
+    if (!analysisResult?.study_id || !reportTextToSave.trim()) return;
+    setIsSavingReport(true);
+    try {
+      const currentPatient = patients.find((p) => String(p.id) === String(selectedPatientId));
+      const res = await fetch(`${apiBase}/api/reports/save`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          study_id: analysisResult.study_id,
+          patient_id: currentPatient ? currentPatient.id : null,
+          embg: currentPatient?.embg || null,
+          full_name: currentPatient?.full_name || null,
+          birth_date: currentPatient?.birth_date || null,
+          doctor_notes: doctorNotes.trim(),
+          final_report: reportTextToSave.trim()
+        })
+      });
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.detail || 'Грешка при зачувување на извештајот.');
+      }
+
+      setReportSavedBanner(true);
+      await loadStudiesForPatient(selectedPatientId);
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      setIsSavingReport(false);
+    }
+  };
+
   const handleGenerateFinalReport = async () => {
     if (!analysisResult) return;
 
     const instantDraft = formatClinicalReport('', analysisResult);
     setFinalReport(instantDraft);
+    setReportSavedBanner(false);
 
     const hasDoctorNotes = Boolean((doctorNotes || '').trim());
     if (!hasDoctorNotes) {
+      await saveReportToDatabase(instantDraft);
       return;
     }
 
@@ -535,11 +657,17 @@ export default function App() {
       if (res.ok) {
         const data = await res.json();
         if (data?.final_report) {
-          setFinalReport(formatClinicalReport(data.final_report, analysisResult));
+          const formatted = formatClinicalReport(data.final_report, analysisResult);
+          setFinalReport(formatted);
+          setReportSavedBanner(true);
+          await loadStudiesForPatient(selectedPatientId);
         }
+      } else {
+        await saveReportToDatabase(instantDraft);
       }
     } catch {
       clearTimeout(timeoutId);
+      await saveReportToDatabase(instantDraft);
     } finally {
       setIsGenerating(false);
     }
@@ -708,6 +836,11 @@ export default function App() {
       ? 'АНОНИМИЗИРАН ПАЦИЕНТ (GDPR)'
       : activePatient?.full_name || '';
 
+    const embgDigits = (activePatient?.embg || '').replace(/\D/g, '').slice(0, 13);
+    const birthRaw =
+      activePatient?.birth_date || extractBirthDateFromEmbg(embgDigits) || '';
+    const birthDigits = birthRaw.replace(/\D/g, '').slice(0, 8);
+
     const recommendationMatch = finalReport.match(/Препорака:\s*([\s\S]*)$/);
     const furtherTreatmentText = recommendationMatch
       ? recommendationMatch[1].trim()
@@ -719,9 +852,14 @@ export default function App() {
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;');
 
-    const emptyBoxes = (count) =>
+    const renderDigitBoxes = (count, digitsStr) =>
       Array.from({ length: count })
-        .map(() => (mode === 'word' ? `[ ]` : `<span class="digit-box"></span>`))
+        .map((_, i) => {
+          const ch = digitsStr[i] || '';
+          return mode === 'word'
+            ? `[${ch || ' '}]`
+            : `<span class="digit-box">${escapeHtml(ch)}</span>`;
+        })
         .join('');
 
     const formattedReportHtml =
@@ -849,6 +987,7 @@ export default function App() {
       text-align: center;
       font-size: 8pt;
       font-weight: 700;
+      line-height: 14px;
       background: #ffffff;
     }
     .digit-box:last-child {
@@ -1070,7 +1209,7 @@ export default function App() {
           </div>
           <div class="line-row">
             <span class="lbl">Датум на раѓање</span>
-            <span class="digit-boxes">${emptyBoxes(8)}</span>
+            <span class="digit-boxes">${renderDigitBoxes(8, birthDigits)}</span>
           </div>
           <div class="line-row">
             <span class="lbl">Држава на осиг.</span>
@@ -1078,13 +1217,13 @@ export default function App() {
           </div>
           <div class="line-row">
             <span class="lbl">Регистарски број</span>
-            <span class="fill"></span>
+            <span class="fill">${escapeHtml(activePatient?.patient_code || '')}</span>
           </div>
         </div>
         <div class="col-half">
           <div class="line-row">
             <span class="lbl">ЕЗБО/ЕМБГ</span>
-            <span class="digit-boxes">${emptyBoxes(13)}</span>
+            <span class="digit-boxes">${renderDigitBoxes(13, embgDigits)}</span>
           </div>
           <div class="line-row">
             <span class="lbl">Новороденче</span>
@@ -1345,19 +1484,98 @@ export default function App() {
     : '';
   const todayStr = new Date().toLocaleDateString('mk-MK');
   const activePatient = patients.find((p) => String(p.id) === String(selectedPatientId));
+  const activeEmbgDigits = (activePatient?.embg || '').replace(/\D/g, '').slice(0, 13);
+  const activeBirthDigits = (
+    activePatient?.birth_date || extractBirthDateFromEmbg(activeEmbgDigits) || ''
+  )
+    .replace(/\D/g, '')
+    .slice(0, 8);
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-800 flex flex-col font-sans">
-      <header className="bg-white border-b border-slate-200 px-6 py-3 flex items-center justify-between">
+      <header className="bg-white border-b border-slate-200 px-6 py-3 flex items-center justify-between gap-4 flex-wrap">
         <div className="flex items-center gap-2.5">
           <Activity className="w-5 h-5 text-blue-600" />
           <span className="font-semibold text-lg text-slate-900">MedAI</span>
           <span className="text-xs bg-blue-50 text-blue-700 border border-blue-200 px-2 py-0.5 rounded-full hidden sm:inline">
-            AI Радиолошки асистент
+            RIS Радиолошки асистент
           </span>
         </div>
 
-        <span className="text-xs text-slate-500">
+        {/* RIS Пребарување по ЕМБГ или Име и презиме */}
+        <div ref={searchBoxRef} className="relative flex-1 max-w-md min-w-[240px]">
+          <div className="relative flex items-center">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 pointer-events-none" />
+            <input
+              type="text"
+              value={searchQuery}
+              onFocus={() => searchQuery.trim() && setShowSearchDropdown(true)}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Барај пациент по ЕМБГ или Име и презиме..."
+              className="w-full pl-8 pr-8 py-1.5 text-xs bg-slate-50 border border-slate-300 focus:bg-white focus:border-blue-500 rounded-md focus:outline-none"
+            />
+            {isSearching && (
+              <Loader2 className="w-3.5 h-3.5 text-blue-600 animate-spin absolute right-2.5" />
+            )}
+          </div>
+
+          {showSearchDropdown && searchQuery.trim() && (
+            <div className="absolute left-0 right-0 mt-1 bg-white border border-slate-200 rounded-lg shadow-lg z-40 max-h-80 overflow-y-auto divide-y divide-slate-100">
+              {searchResults.length === 0 && !isSearching ? (
+                <div className="p-3 text-xs text-slate-500 text-center">
+                  Нема пронајден пациент за „{searchQuery}“
+                </div>
+              ) : (
+                searchResults.map((p) => (
+                  <div key={p.id} className="p-2.5 hover:bg-slate-50">
+                    <div
+                      onClick={() => {
+                        setSelectedPatientId(String(p.id));
+                        setShowSearchDropdown(false);
+                      }}
+                      className="flex items-center justify-between cursor-pointer"
+                    >
+                      <div>
+                        <div className="text-xs font-semibold text-slate-800">
+                          {p.full_name}
+                        </div>
+                        <div className="text-[11px] font-mono text-slate-500">
+                          {p.embg ? `ЕМБГ: ${p.embg}` : p.patient_code}
+                          {p.birth_date ? ` • Род. ${p.birth_date}` : ''}
+                        </div>
+                      </div>
+                      <span className="text-[10px] font-medium px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200">
+                        {p.studies?.length || 0} прегледи
+                      </span>
+                    </div>
+
+                    {p.studies && p.studies.length > 0 && (
+                      <div className="mt-1.5 pl-2 border-l-2 border-blue-200 space-y-1">
+                        {p.studies.slice(0, 3).map((st) => (
+                          <button
+                            key={st.study_id}
+                            type="button"
+                            onClick={() => handleOpenStudy(st.study_id, p.id)}
+                            className="w-full text-left text-[10px] text-slate-600 hover:text-blue-700 flex items-center justify-between py-0.5"
+                          >
+                            <span>
+                              {new Date(st.created_at).toLocaleDateString('mk-MK')} —{' '}
+                              <strong>{st.birads_code || st.classification}</strong>
+                              {st.lesion_dimensions ? ` (${st.lesion_dimensions})` : ''}
+                            </span>
+                            <span className="text-blue-600 underline">Отвори</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+        </div>
+
+        <span className="text-xs text-slate-500 hidden md:inline">
           Потребна е лекарска верификација
         </span>
       </header>
@@ -1395,23 +1613,73 @@ export default function App() {
                 <option value="">Избери пациент...</option>
                 {patients.map((patient) => (
                   <option key={patient.id} value={patient.id}>
-                    {patient.full_name} ({patient.patient_code})
+                    {patient.full_name} {patient.embg ? `(${patient.embg})` : `(${patient.patient_code})`}
                   </option>
                 ))}
               </select>
 
               <button
                 type="button"
-                onClick={handleCreatePatient}
-                className="w-full mt-2 border border-blue-200 text-blue-700 hover:bg-blue-50 text-xs font-medium py-2 rounded-md"
+                onClick={() => setShowNewPatientForm((v) => !v)}
+                className="w-full mt-2 border border-blue-200 text-blue-700 hover:bg-blue-50 text-xs font-medium py-2 rounded-md flex items-center justify-center gap-1.5"
               >
-                + Нов пациент
+                <UserPlus className="w-3.5 h-3.5" />
+                {showNewPatientForm ? 'Затвори форма' : '+ Нов пациент (Име и ЕМБГ)'}
               </button>
 
+              {showNewPatientForm && (
+                <form
+                  onSubmit={handleCreatePatient}
+                  className="mt-2 p-2.5 bg-slate-50 border border-slate-200 rounded-md space-y-2"
+                >
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-0.5">
+                      Име и презиме *
+                    </label>
+                    <input
+                      type="text"
+                      value={newPatientName}
+                      onChange={(e) => setNewPatientName(e.target.value)}
+                      placeholder="пр. Ана Петровска"
+                      className="w-full border border-slate-300 rounded px-2 py-1.5 text-xs bg-white"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-0.5">
+                      ЕМБГ (13 цифри)
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={13}
+                      value={newPatientEmbg}
+                      onChange={(e) => setNewPatientEmbg(e.target.value.replace(/\D/g, ''))}
+                      placeholder="1408978450012"
+                      className="w-full border border-slate-300 rounded px-2 py-1.5 text-xs font-mono bg-white"
+                    />
+                    {newPatientEmbg.length > 0 && newPatientEmbg.length !== 13 && (
+                      <span className="text-[10px] text-amber-600">
+                        Внесени {newPatientEmbg.length}/13 цифри
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={isCreatingPatient}
+                    className="w-full bg-slate-800 hover:bg-slate-900 text-white text-xs font-medium py-1.5 rounded"
+                  >
+                    {isCreatingPatient ? 'Се зачувува...' : 'Зачувај картон'}
+                  </button>
+                </form>
+              )}
+
               <div className="mt-4 border-t border-slate-200 pt-3">
-                <h3 className="text-xs font-semibold text-slate-700 mb-2">
-                  Историја на анализи
-                </h3>
+                <div className="flex items-center justify-between mb-2">
+                  <h3 className="text-xs font-semibold text-slate-700">
+                    Историја на прегледи {selectedPatientId ? `(${patientStudies.length})` : ''}
+                  </h3>
+                </div>
 
                 {!selectedPatientId ? (
                   <p className="text-[11px] text-slate-500">
@@ -1434,29 +1702,32 @@ export default function App() {
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-[11px] font-semibold text-slate-800">
-                            {study.study_id}
-                          </span>
-
-                          <span className="text-[10px] text-slate-500">
                             {new Date(study.created_at).toLocaleDateString('mk-MK')}
                           </span>
+
+                          {study.birads_code && (
+                            <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-800 text-white">
+                              {study.birads_code}
+                            </span>
+                          )}
                         </div>
 
                         <p className="text-[11px] text-slate-600 mt-1">
-                          Резултат: {study.classification || 'Непознат'}
+                          {study.lesion_dimensions || study.classification || 'Непознат наод'}
                         </p>
 
-                        <p className="text-[10px] text-slate-500">
-                          Сигурност: {study.confidence != null
-                            ? `${(study.confidence * 100).toFixed(1)}%`
-                            : 'Нема податок'}
-                        </p>
-
-                        <p className="text-[10px] mt-1">
-                          {study.final_report
-                            ? 'Извештајот е зачуван'
-                            : 'Нема конечен извештај'}
-                        </p>
+                        <div className="flex items-center justify-between mt-1">
+                          <span className="text-[10px] text-slate-500 font-mono">
+                            {study.study_id}
+                          </span>
+                          <span
+                            className={`text-[10px] ${
+                              study.final_report ? 'text-emerald-700 font-medium' : 'text-slate-400'
+                            }`}
+                          >
+                            {study.final_report ? '✓ Зачуван извештај' : 'Нацрт'}
+                          </span>
+                        </div>
 
                         <button
                           type="button"
@@ -1470,12 +1741,6 @@ export default function App() {
                   </div>
                 )}
               </div>
-
-              {patients.length === 0 && (
-                <p className="text-[10px] text-amber-600 mt-1">
-                  Нема регистрирани пациенти.
-                </p>
-              )}
             </div>
 
             <label className="mt-2.5 flex items-center gap-2 text-xs text-slate-600 cursor-pointer select-none">
@@ -1900,6 +2165,20 @@ export default function App() {
 
             <div className="flex items-center gap-1 flex-wrap">
               <button
+                onClick={() => saveReportToDatabase(finalReport)}
+                disabled={!finalReport || !analysisResult || isSavingReport}
+                className="text-xs border border-slate-800 bg-slate-800 hover:bg-slate-900 disabled:opacity-40 text-white px-2.5 py-1 rounded flex items-center gap-1 font-medium"
+                title="Зачувај во база на пациенти"
+              >
+                {isSavingReport ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Database className="w-3.5 h-3.5" />
+                )}
+                {reportSavedBanner ? 'Зачувано ✓' : 'Зачувај во база'}
+              </button>
+
+              <button
                 onClick={handleCopyReport}
                 disabled={!finalReport}
                 className="text-xs border border-slate-300 hover:bg-slate-50 disabled:opacity-40 text-slate-700 px-2 py-1 rounded flex items-center gap-1"
@@ -1996,8 +2275,10 @@ export default function App() {
                     {Array.from({ length: 13 }).map((_, idx) => (
                       <span
                         key={idx}
-                        className="w-2.5 h-3 border border-black border-r-0 last:border-r inline-block"
-                      />
+                        className="w-2.5 h-3 border border-black border-r-0 last:border-r inline-flex items-center justify-center text-[8px] font-bold"
+                      >
+                        {activeEmbgDigits[idx] || ''}
+                      </span>
                     ))}
                   </span>
                 </div>
@@ -2007,8 +2288,10 @@ export default function App() {
                     {Array.from({ length: 8 }).map((_, idx) => (
                       <span
                         key={idx}
-                        className="w-2.5 h-3 border border-black border-r-0 last:border-r inline-block"
-                      />
+                        className="w-2.5 h-3 border border-black border-r-0 last:border-r inline-flex items-center justify-center text-[8px] font-bold"
+                      >
+                        {activeBirthDigits[idx] || ''}
+                      </span>
                     ))}
                   </span>
                 </div>
@@ -2028,7 +2311,9 @@ export default function App() {
                 </div>
                 <div className="flex items-end">
                   <span className="whitespace-nowrap mr-1">ЕНИС / Бр. на осиг.</span>
-                  <span className="flex-1 border-b border-black" />
+                  <span className="flex-1 border-b border-black font-mono text-[8.5px] px-1">
+                    {activePatient?.patient_code || ''}
+                  </span>
                 </div>
               </div>
             </div>
@@ -2095,7 +2380,10 @@ export default function App() {
               </div>
               <textarea
                 value={finalReport}
-                onChange={(e) => setFinalReport(e.target.value)}
+                onChange={(e) => {
+                  setFinalReport(e.target.value);
+                  setReportSavedBanner(false);
+                }}
                 placeholder="Кликнете на 'Генерирај конечен извештај' за да се пополни Анамнеза и наод..."
                 className="w-full min-h-[195px] p-2 text-[11px] font-sans text-black bg-white leading-relaxed resize-y focus:outline-none"
               />

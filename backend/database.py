@@ -1,4 +1,3 @@
-
 import sqlite3
 from pathlib import Path
 
@@ -19,6 +18,8 @@ def init_db():
             CREATE TABLE IF NOT EXISTS patients (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 patient_code TEXT UNIQUE NOT NULL,
+                embg TEXT UNIQUE,
+                ezbo TEXT,
                 full_name TEXT NOT NULL,
                 birth_date TEXT,
                 sex TEXT,
@@ -31,6 +32,9 @@ def init_db():
                 patient_id INTEGER NOT NULL,
                 classification TEXT,
                 confidence REAL,
+                birads_code TEXT,
+                lesion_dimensions TEXT,
+                mask_coverage_pct REAL,
                 result_json TEXT,
                 original_image_path TEXT,
                 created_at TEXT DEFAULT CURRENT_TIMESTAMP,
@@ -40,10 +44,40 @@ def init_db():
 
             CREATE TABLE IF NOT EXISTS reports (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                study_id TEXT NOT NULL,
+                study_id TEXT UNIQUE NOT NULL,
+                doctor_notes TEXT,
                 final_report TEXT NOT NULL,
                 created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
                 FOREIGN KEY (study_id) REFERENCES studies(study_id)
                     ON DELETE CASCADE
             );
         """)
+
+        # Безбедна миграција за постоечка medai.db база (без губење стари податоци)
+        patient_cols = {
+            row["name"] for row in conn.execute("PRAGMA table_info(patients)").fetchall()
+        }
+        if "embg" not in patient_cols:
+            conn.execute("ALTER TABLE patients ADD COLUMN embg TEXT")
+            conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_patients_embg ON patients(embg)")
+        if "ezbo" not in patient_cols:
+            conn.execute("ALTER TABLE patients ADD COLUMN ezbo TEXT")
+
+        study_cols = {
+            row["name"] for row in conn.execute("PRAGMA table_info(studies)").fetchall()
+        }
+        if "birads_code" not in study_cols:
+            conn.execute("ALTER TABLE studies ADD COLUMN birads_code TEXT")
+        if "lesion_dimensions" not in study_cols:
+            conn.execute("ALTER TABLE studies ADD COLUMN lesion_dimensions TEXT")
+        if "mask_coverage_pct" not in study_cols:
+            conn.execute("ALTER TABLE studies ADD COLUMN mask_coverage_pct REAL")
+
+        report_cols = {
+            row["name"] for row in conn.execute("PRAGMA table_info(reports)").fetchall()
+        }
+        if "doctor_notes" not in report_cols:
+            conn.execute("ALTER TABLE reports ADD COLUMN doctor_notes TEXT")
+        if "updated_at" not in report_cols:
+            conn.execute("ALTER TABLE reports ADD COLUMN updated_at TEXT DEFAULT CURRENT_TIMESTAMP")
