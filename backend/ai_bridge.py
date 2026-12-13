@@ -60,13 +60,17 @@ def analyze_ultrasound(image_path: str, static_dir: str, study_id: str) -> dict:
     confidence_pct = f"{confidence * 100:.2f}%"
     coverage_pct = float(res.get("mask_coverage_pct", 0.0))
     lesion_dimensions = res.get("lesion_dimensions", "Нема податок")
-    birads = res.get("birads", {"code": "BI-RADS 2", "description": "Потребна лекарска процена"})
+    birads = res.get("birads", {
+        "code": None,
+        "description": "Потребна е процена од лекар специјалист."
+    })
 
     initial_draft = (
-        f"Почетен нацрт (Студија {study_id}): Детектиран е {classification_mk} "
-        f"(доверба {confidence_pct}), ориентирна категорија {birads['code']}. "
-        f"Проценети димензии на сегментираната регија: {lesion_dimensions} "
-        f"({coverage_pct:.1f}% од видното поле)."
+        f"AI анализа на ултразвучна слика: предвидена класа {classification_mk} "
+        f"(проценета доверба {confidence_pct}). "
+        f"Проценета површина на сегментираната регија: {coverage_pct:.1f}%. "
+        f"Проценети димензии: {lesion_dimensions}. "
+        "BI-RADS категорија не е одредена од AI моделот."
     )
 
     return {
@@ -96,6 +100,7 @@ def transcribe_audio(audio_path: str) -> str:
 
 def generate_final_report(data: dict) -> str:
     model_name = os.getenv("QWEN_MODEL") or os.getenv("MODEL_NAME", "qwen4-8")
+
     confidence_val = float(data.get("confidence", 0.0))
     confidence_pct = f"{confidence_val * 100:.2f}%"
 
@@ -180,13 +185,19 @@ def generate_final_report(data: dict) -> str:
     try:
         response = llm_client.chat.completions.create(
             model=model_name,
-            temperature=0.2,
+            temperature=0.1,
             messages=[
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt}
             ]
         )
-        report = _basic_cleanup(response.choices[0].message.content)
+
+        report = response.choices[0].message.content or ""
+
+        report = _basic_cleanup(report)
+
+        if not report:
+            raise ValueError("Моделот врати празен извештај.")
 
         if _has_foreign_scripts(report):
             fix_response = llm_client.chat.completions.create(
@@ -205,9 +216,10 @@ def generate_final_report(data: dict) -> str:
                     {"role": "user", "content": report}
                 ]
             )
-            report = _basic_cleanup(fix_response.choices[0].message.content)
 
-        report = re.sub(r"[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]+", "податоци", report)
+            report = fix_response.choices[0].message.content or report
+            report = _basic_cleanup(report)
+
         return report
     except Exception:
         if raw_cls == "normal":
