@@ -1,17 +1,23 @@
 import os
 import uuid
 import shutil
+import json
 from pathlib import Path
 from typing import Optional, List, Dict, Any
-from fastapi import FastAPI, UploadFile, File, HTTPException
+from fastapi import FastAPI, UploadFile, File, Form, HTTPException
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
+from backend.database import get_connection, init_db
 
 from backend.ai_bridge import analyze_ultrasound, transcribe_audio, generate_final_report
 
 app = FastAPI(title="MedAI Ultrasound API")
+
+@app.on_event("startup")
+def startup():
+    init_db()
 
 app.add_middleware(
     CORSMiddleware,
@@ -39,9 +45,147 @@ class ReportRequest(BaseModel):
     birads: Optional[Dict[str, Any]] = None
     xai_metrics: Optional[List[Dict[str, Any]]] = None
 
+class PatientCreate(BaseModel):
+    full_name: str
+    birth_date: str | None = None
+    sex: str | None = None
+
+
+@app.post("/api/patients")
+def create_patient(payload: PatientCreate):
+    patient_code = f"PT-{uuid.uuid4().hex[:6].upper()}"
+
+    with get_connection() as conn:
+        cursor = conn.execute(
+            """
+            INSERT INTO patients (patient_code, full_name, birth_date, sex)
+            VALUES (?, ?, ?, ?)
+            """,
+            (
+                patient_code,
+                payload.full_name,
+                payload.birth_date,
+                payload.sex
+            )
+        )
+
+        patient_id = cursor.lastrowid
+
+        patient = conn.execute(
+            "SELECT * FROM patients WHERE id = ?",
+            (patient_id,)
+        ).fetchone()
+
+    return dict(patient)
+
+
+@app.get("/api/patients")
+def get_patients():
+    with get_connection() as conn:
+        patients = conn.execute(
+            "SELECT * FROM patients ORDER BY created_at DESC"
+        ).fetchall()
+
+    return [dict(patient) for patient in patients]
+
+
+@app.get("/api/patients/{patient_id}")
+def get_patient(patient_id: int):
+    with get_connection() as conn:
+        patient = conn.execute(
+            "SELECT * FROM patients WHERE id = ?",
+            (patient_id,)
+        ).fetchone()
+
+    if patient is None:
+        raise HTTPException(status_code=404, detail="Patient not found")
+
+    return dict(patient)
+
+@app.get("/api/patients/{patient_id}/studies")
+def get_patient_studies(patient_id: int):
+    with get_connection() as conn:
+        patient = conn.execute(
+            "SELECT id FROM patients WHERE id = ?",
+            (patient_id,)
+        ).fetchone()
+
+        if patient is None:
+            raise HTTPException(status_code=404, detail="Patient not found")
+
+        studies = conn.execute(
+            """
+            SELECT
+                s.study_id,
+                s.classification,
+                s.confidence,
+                s.created_at,
+                s.result_json,
+                r.final_report
+            FROM studies s
+            LEFT JOIN reports r ON r.study_id = s.study_id
+            WHERE s.patient_id = ?
+            ORDER BY s.created_at DESC
+            """,
+            (patient_id,)
+        ).fetchall()
+
+    results = []
+
+    for study in studies:
+        item = dict(study)
+
+        if item.get("result_json"):
+            item["result"] = json.loads(item["result_json"])
+        else:
+            item["result"] = {}
+
+        item.pop("result_json", None)
+        results.append(item)
+
+    return results
+
+@app.get("/api/studies/{study_id}")
+def get_study(study_id: str):
+    with get_connection() as conn:
+        study = conn.execute(
+            """
+            SELECT
+                s.*,
+                r.final_report
+            FROM studies s
+            LEFT JOIN reports r ON r.study_id = s.study_id
+            WHERE s.study_id = ?
+            ORDER BY r.created_at DESC
+            LIMIT 1
+            """,
+            (study_id,)
+        ).fetchone()
+
+    if study is None:
+        raise HTTPException(status_code=404, detail="Study not found")
+
+    result = dict(study)
+
+    if result.get("result_json"):
+        result["result"] = json.loads(result["result_json"])
+
+    return result
 
 @app.post("/api/analyze-image")
-async def api_analyze_image(image: UploadFile = File(...)):
+async def api_analyze_image(
+    image: UploadFile = File(...),
+    patient_id: int = Form(...)
+):
+    with get_connection() as conn:
+        patient = conn.execute(
+            "SELECT id FROM patients WHERE id = ?",
+            (patient_id,)
+        ).fetchone()
+
+    if patient is None:
+        raise HTTPException(status_code=404, detail="Patient not found")
+
     study_id = f"US-{uuid.uuid4().hex[:6].upper()}"
     ext = Path(image.filename).suffix or ".png"
     saved_path = STATIC_DIR / f"{study_id}_input{ext}"
@@ -54,7 +198,28 @@ async def api_analyze_image(image: UploadFile = File(...)):
         static_dir=str(STATIC_DIR),
         study_id=study_id
     )
+
     result["original_image_url"] = f"/static/{saved_path.name}"
+
+    with get_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO studies (
+                study_id, patient_id, classification, confidence,
+                result_json, original_image_path
+            )
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                study_id,
+                patient_id,
+                result.get("classification"),
+                result.get("confidence"),
+                json.dumps(result),
+                str(saved_path)
+            )
+        )
+
     return result
 
 
@@ -79,7 +244,26 @@ async def api_transcribe(audio: UploadFile = File(...)):
 
 @app.post("/api/generate-report")
 async def api_generate_report(payload: ReportRequest):
+    with get_connection() as conn:
+        study = conn.execute(
+            "SELECT study_id FROM studies WHERE study_id = ?",
+            (payload.study_id,)
+        ).fetchone()
+
+    if study is None:
+        raise HTTPException(status_code=404, detail="Study not found")
+
     final_text = generate_final_report(payload.model_dump())
+
+    with get_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO reports (study_id, final_report)
+            VALUES (?, ?)
+            """,
+            (payload.study_id, final_text)
+        )
+
     return {"final_report": final_text}
 
 

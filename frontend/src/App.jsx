@@ -22,6 +22,10 @@ const CLASS_BADGES = {
 
 export default function App() {
   const [selectedFile, setSelectedFile] = useState(null);
+  const [patients, setPatients] = useState([]);
+  const [selectedPatientId, setSelectedPatientId] = useState('');
+  const [patientStudies, setPatientStudies] = useState([]);
+  const [isLoadingStudies, setIsLoadingStudies] = useState(false);
   const [previewUrl, setPreviewUrl] = useState('');
   const [maskUrl, setMaskUrl] = useState('');
   const [isAnalyzing, setIsAnalyzing] = useState(false);
@@ -45,6 +49,119 @@ export default function App() {
   const [zoom, setZoom] = useState(1);
 
   const apiBase = window.location.port === '5173' ? 'http://127.0.0.1:8000' : '';
+
+  useEffect(() => {
+    const loadPatients = async () => {
+      try {
+        const res = await fetch(`${apiBase}/api/patients`);
+        if (!res.ok) return;
+
+        const data = await res.json();
+        setPatients(data);
+      } catch (err) {
+        console.error('Грешка при вчитување пациенти:', err);
+      }
+    };
+
+    loadPatients();
+  }, []);
+
+  useEffect(() => {
+    if (!selectedPatientId) {
+      setPatientStudies([]);
+      return;
+    }
+
+    const loadStudies = async () => {
+      setIsLoadingStudies(true);
+
+      try {
+        const res = await fetch(
+          `${apiBase}/api/patients/${selectedPatientId}/studies`
+        );
+
+        if (!res.ok) {
+          throw new Error('Грешка при вчитување на историјата.');
+        }
+
+        const data = await res.json();
+        setPatientStudies(data);
+      } catch (err) {
+        console.error(err);
+        setPatientStudies([]);
+      } finally {
+        setIsLoadingStudies(false);
+      }
+    };
+
+    loadStudies();
+  }, [selectedPatientId]);
+
+  const handleOpenStudy = async (studyId) => {
+    try {
+      const res = await fetch(`${apiBase}/api/studies/${studyId}`);
+
+      if (!res.ok) {
+        throw new Error('Не може да се отвори старата анализа.');
+      }
+
+      const data = await res.json();
+      const result = data.result || {};
+
+      setAnalysisResult(result);
+      setFinalReport(data.final_report || '');
+      setDoctorNotes('');
+      setXaiMetrics(null);
+      setShowMask(true);
+      setZoom(1);
+
+      setPreviewUrl(
+        result.original_image_url
+          ? `${apiBase}${result.original_image_url}`
+          : ''
+      );
+
+      setMaskUrl(
+        result.mask_url
+          ? `${apiBase}${result.mask_url}`
+          : ''
+      );
+    } catch (err) {
+      alert(err.message);
+    }
+  };
+
+  const handleCreatePatient = async () => {
+    const fullName = window.prompt('Внеси име и презиме на пациентот:');
+
+    if (!fullName || !fullName.trim()) return;
+
+    try {
+      const res = await fetch(`${apiBase}/api/patients`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          full_name: fullName.trim()
+        })
+      });
+
+      if (!res.ok) {
+        const errorData = await res.json().catch(() => ({}));
+        throw new Error(errorData.detail || 'Грешка при креирање пациент.');
+      }
+
+      const patient = await res.json();
+
+      setPatients((prev) => [patient, ...prev]);
+      setSelectedPatientId(String(patient.id));
+
+      alert(`Пациентот е успешно креиран: ${patient.patient_code}`);
+    } catch (err) {
+      alert(err.message);
+    }
+  };
 
   useEffect(() => {
     if (!analysisResult || !maskUrl) {
@@ -150,9 +267,8 @@ export default function App() {
           tone: isTallerThanWide && cls === 'malignant' ? 'red' : 'amber'
         },
         {
-          title: `${
-            cls === 'malignant' ? 'Висока веројатност за малигнитет' : 'Доминантен бениген профил'
-          } (${topConf}%)`,
+          title: `${cls === 'malignant' ? 'Висока веројатност за малигнитет' : 'Доминантен бениген профил'
+            } (${topConf}%)`,
           detail: `Зафатена површина на сегментација: ${coverage}%`,
           tone: cls === 'malignant' ? 'red' : 'amber'
         }
@@ -197,17 +313,24 @@ export default function App() {
   };
 
   const handleAnalyzeImage = async () => {
-    if (!selectedFile) return;
+    if (!selectedFile || !selectedPatientId) return;
+
     setIsAnalyzing(true);
     try {
       const formData = new FormData();
       formData.append('image', selectedFile);
+      formData.append('patient_id', selectedPatientId);
 
       const res = await fetch(`${apiBase}/api/analyze-image`, {
         method: 'POST',
         body: formData
       });
-      if (!res.ok) throw new Error('Грешка при анализа на сликата.');
+
+      if (!res.ok) {
+        const errorData = await res.json().catch(() => ({}));
+        throw new Error(errorData.detail || 'Грешка при анализа на сликата.');
+      }
+
       const data = await res.json();
 
       setAnalysisResult(data);
@@ -601,11 +724,10 @@ export default function App() {
             <tr>
               <td style="width:68%; height:190pt;">${formattedReportHtml}</td>
               <td style="width:32%; text-align:center; background-color:#fafafa;">
-                ${
-                  combinedImgDataUrl
-                    ? `<img src="${combinedImgDataUrl}" width="175" style="max-width:175px; height:auto; border:1px solid #000;" /><br/>`
-                    : ''
-                }
+                ${combinedImgDataUrl
+        ? `<img src="${combinedImgDataUrl}" width="175" style="max-width:175px; height:auto; border:1px solid #000;" /><br/>`
+        : ''
+      }
                 <div style="text-align:left; font-size:8pt; margin-top:4pt;">
                   <strong>Категорија:</strong> ${escapeHtml(biradsCode)}<br/>
                   <strong>Димензии:</strong> ${escapeHtml(dimensions)}<br/>
@@ -1281,6 +1403,103 @@ export default function App() {
               </p>
             </label>
 
+            <div className="mt-3">
+              <label className="block text-xs font-medium text-slate-600 mb-1">
+                Пациент
+              </label>
+
+              <select
+                value={selectedPatientId}
+                onChange={(e) => setSelectedPatientId(e.target.value)}
+                className="w-full border border-slate-300 rounded-md p-2 text-xs bg-white"
+              >
+                <option value="">Избери пациент...</option>
+                {patients.map((patient) => (
+                  <option key={patient.id} value={patient.id}>
+                    {patient.full_name} ({patient.patient_code})
+                  </option>
+                ))}
+              </select>
+
+              <button
+                type="button"
+                onClick={handleCreatePatient}
+                className="w-full mt-2 border border-blue-200 text-blue-700 hover:bg-blue-50 text-xs font-medium py-2 rounded-md"
+              >
+                + Нов пациент
+              </button>
+
+              <div className="mt-4 border-t border-slate-200 pt-3">
+                <h3 className="text-xs font-semibold text-slate-700 mb-2">
+                  Историја на анализи
+                </h3>
+
+                {!selectedPatientId ? (
+                  <p className="text-[11px] text-slate-500">
+                    Изберете пациент за да ја видите неговата историја.
+                  </p>
+                ) : isLoadingStudies ? (
+                  <p className="text-[11px] text-slate-500">
+                    Се вчитува историјата...
+                  </p>
+                ) : patientStudies.length === 0 ? (
+                  <p className="text-[11px] text-slate-500">
+                    Нема претходни анализи за овој пациент.
+                  </p>
+                ) : (
+                  <div className="space-y-2 max-h-48 overflow-y-auto">
+                    {patientStudies.map((study) => (
+                      <div
+                        key={study.study_id}
+                        className="border border-slate-200 rounded-md p-2 bg-slate-50"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-semibold text-slate-800">
+                            {study.study_id}
+                          </span>
+
+                          <span className="text-[10px] text-slate-500">
+                            {new Date(study.created_at).toLocaleDateString('mk-MK')}
+                          </span>
+                        </div>
+
+                        <p className="text-[11px] text-slate-600 mt-1">
+                          Резултат: {study.classification || 'Непознат'}
+                        </p>
+
+                        <p className="text-[10px] text-slate-500">
+                          Сигурност: {study.confidence != null
+                            ? `${(study.confidence * 100).toFixed(1)}%`
+                            : 'Нема податок'}
+                        </p>
+
+                        <p className="text-[10px] mt-1">
+                          {study.final_report
+                            ? 'Извештајот е зачуван'
+                            : 'Нема конечен извештај'}
+                        </p>
+
+                        <button
+                          type="button"
+                          onClick={() => handleOpenStudy(study.study_id)}
+                          className="mt-2 w-full text-[10px] font-medium text-blue-700 border border-blue-200 rounded px-2 py-1 hover:bg-blue-50"
+                        >
+                          Отвори анализа
+                        </button>
+
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {patients.length === 0 && (
+                <p className="text-[10px] text-amber-600 mt-1">
+                  Нема регистрирани пациенти.
+                </p>
+              )}
+            </div>
+
             <label className="mt-2.5 flex items-center gap-2 text-xs text-slate-600 cursor-pointer select-none">
               <input
                 type="checkbox"
@@ -1294,7 +1513,7 @@ export default function App() {
 
             <button
               onClick={handleAnalyzeImage}
-              disabled={!selectedFile || isAnalyzing}
+              disabled={!selectedFile || !selectedPatientId || isAnalyzing}
               className="w-full mt-3 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs font-medium py-2.5 rounded-md flex items-center justify-center gap-2"
             >
               {isAnalyzing ? (
@@ -1362,8 +1581,8 @@ export default function App() {
                         m.tone === 'red'
                           ? 'bg-red-500'
                           : m.tone === 'amber'
-                          ? 'bg-amber-500'
-                          : 'bg-emerald-500';
+                            ? 'bg-amber-500'
+                            : 'bg-emerald-500';
                       return (
                         <div key={i} className="flex items-start gap-2 text-[11px] leading-snug">
                           <span className={`w-1.5 h-1.5 rounded-full mt-1.5 shrink-0 ${dotColor}`} />
@@ -1424,9 +1643,8 @@ export default function App() {
             </div>
 
             <div
-              className={`relative bg-slate-950 rounded-md overflow-hidden w-full ${
-                !previewUrl ? 'h-[260px] flex items-center justify-center' : ''
-              }`}
+              className={`relative bg-slate-950 rounded-md overflow-hidden w-full ${!previewUrl ? 'h-[260px] flex items-center justify-center' : ''
+                }`}
             >
               {analysisResult && (
                 <span className="absolute top-2.5 left-2.5 z-20 text-[11px] font-mono text-slate-200 bg-black/70 backdrop-blur-sm px-2 py-0.5 rounded border border-white/10">
