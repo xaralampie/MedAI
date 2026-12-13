@@ -291,8 +291,9 @@ export default function App() {
           tone: isTallerThanWide && cls === 'malignant' ? 'red' : 'amber'
         },
         {
-          title: `${cls === 'malignant' ? 'Висока веројатност за малигнитет' : 'Доминантен бениген профил'
-            } (${topConf}%)`,
+          title: `${
+            cls === 'malignant' ? 'Висока веројатност за малигнитет' : 'Доминантен бениген профил'
+          } (${topConf}%)`,
           detail: `Зафатена површина на сегментација: ${coverage}%`,
           tone: cls === 'malignant' ? 'red' : 'amber'
         }
@@ -702,267 +703,14 @@ export default function App() {
     const coverage = (analysisResult?.mask_coverage_pct || 0).toFixed(1);
     const mkb = getMkbInfo(analysisResult?.classification);
 
-    const recommendationMatch = finalReport.match(/Препорака:\s*([\s\S]*)$/);
-    const furtherTreatmentText = recommendationMatch
-      ? recommendationMatch[1].trim()
-      : 'Потребна е корелација со клиничкиот преглед и контрола по проценка на радиолог.';
-
-    const escapeHtml = (str) =>
-      String(str)
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;');
-
-    const formattedReportHtml = escapeHtml(finalReport).replace(/\n/g, '<br/>');
-
-    const wordHtml = `
-      <html xmlns:o="urn:schemas-microsoft-com:office:office"
-            xmlns:w="urn:schemas-microsoft-com:office:word"
-            xmlns="http://www.w3.org/TR/REC-html40">
-      <head>
-        <meta charset="UTF-8" />
-        <title>ФЗОРСМ Образец СИ - ${escapeHtml(studyId)}</title>
-        <!--[if gte mso 9]>
-        <xml>
-          <w:WordDocument>
-            <w:View>Print</w:View>
-            <w:Zoom>100</w:Zoom>
-            <w:DoNotOptimizeForBrowser/>
-          </w:WordDocument>
-        </xml>
-        <![endif]-->
-        <style>
-          @page Section1 {
-            size: 210mm 297mm;
-            margin: 12mm 12mm 12mm 12mm;
-          }
-          div.Section1 { page: Section1; }
-          body {
-            font-family: Arial, sans-serif;
-            font-size: 9.5pt;
-            color: #000000;
-            line-height: 1.3;
-          }
-          table {
-            width: 100%;
-            border-collapse: collapse;
-            margin-bottom: 6pt;
-            font-size: 9pt;
-          }
-          td, th {
-            border: 1px solid #000000;
-            padding: 3pt 5pt;
-            vertical-align: top;
-          }
-          th {
-            background-color: #f1f5f9;
-            font-weight: bold;
-            text-align: left;
-          }
-          .no-border td {
-            border: none;
-            padding: 2pt 0;
-          }
-          .title-main {
-            font-size: 14pt;
-            font-weight: bold;
-            text-align: center;
-          }
-          .active-proc {
-            background-color: #e2e8f0;
-            font-weight: bold;
-          }
-        </style>
-      </head>
-      <body>
-        <div class="Section1">
-          <table class="no-border" style="margin-bottom:4pt;">
-            <tr>
-              <td style="width:15%; font-weight:bold;">УПАТ БР.</td>
-              <td style="width:35%; border:1px solid #000; padding:2pt 6pt; font-family:monospace;">${escapeHtml(studyId)}</td>
-              <td style="width:50%;"></td>
-            </tr>
-          </table>
-
-          <table>
-            <tr>
-              <td colspan="2"><strong>Здравствена установа:</strong> ЈЗУ / ПЗУ Оддел за дијагностичка радиологија — MedAI Clinical</td>
-            </tr>
-            <tr>
-              <td style="width:50%;"><strong>Место, Општина:</strong> Скопје</td>
-              <td style="width:50%;"><strong>Специјалност:</strong> Радиодијагностика (Ултразвук)</td>
-            </tr>
-          </table>
-
-          <table>
-            <tr>
-              <th colspan="2">ПОДАТОЦИ ЗА ПАЦИЕНТОТ</th>
-            </tr>
-            <tr>
-              <td style="width:50%;"><strong>Име и Презиме:</strong> ${anonymizeHeader ? 'АНОНИМИЗИРАН ПАЦИЕНТ (GDPR)' : '____________________________'}</td>
-              <td style="width:50%;"><strong>ЕЗБО / ЕМБГ:</strong> [ ][ ][ ][ ][ ][ ][ ][ ][ ][ ][ ][ ][ ]</td>
-            </tr>
-            <tr>
-              <td><strong>Датум на раѓање:</strong> [ ][ ].[ ][ ].[ ][ ][ ][ ]</td>
-              <td><strong>Новороденче:</strong> [ ] &nbsp;&nbsp;&nbsp; <strong>Странски осиг.:</strong> [ ]</td>
-            </tr>
-            <tr>
-              <td><strong>Држава на осиг.:</strong> РС Македонија</td>
-              <td><strong>ЕНИС / Бр. на осиг. / пасош:</strong> ____________________</td>
-            </tr>
-          </table>
-
-          <table>
-            <tr>
-              <td style="width:32%; font-weight:bold; font-size:8.5pt; vertical-align:middle;">
-                СПЕЦИЈАЛИСТИЧКИ /<br/>СУПСПЕЦИЈАЛИСТИЧКИ /<br/>ИНТЕРСПЕЦИЈАЛИСТИЧКИ ПРЕГЛЕД
-              </td>
-              <td style="width:28%; vertical-align:middle;" class="title-main">ИЗВЕШТАЈ</td>
-              <td style="width:40%; padding:0;">
-                <table style="margin:0; border:none;">
-                  <tr><td style="width:15%; text-align:center; font-weight:bold;">1</td><td>Специјалист / супспецијалист</td></tr>
-                  <tr><td style="text-align:center; font-weight:bold;">1A</td><td>Избран лекар гинеколог</td></tr>
-                  <tr><td style="text-align:center; font-weight:bold;">2</td><td>Дијагностичка лабораторија</td></tr>
-                  <tr><td class="active-proc" style="text-align:center;">3 ✓</td><td class="active-proc">Дијагностичка процедура</td></tr>
-                </table>
-              </td>
-            </tr>
-          </table>
-
-          <table>
-            <tr>
-              <th style="width:22%;">Дијагноза по МКБ 10</th>
-              <th style="width:18%;">Шифра по МКБ 10</th>
-              <th style="width:60%;">Опис на МКБ 10</th>
-            </tr>
-            <tr>
-              <td><strong>Упатна / Работна:</strong></td>
-              <td><strong>${escapeHtml(mkb.code)}</strong></td>
-              <td>${escapeHtml(mkb.desc)}</td>
-            </tr>
-          </table>
-
-          <table>
-            <tr>
-              <th>Анамнеза и наод:</th>
-              <th style="width:32%; text-align:right;">Класификација: ${escapeHtml(biradsCode)}</th>
-            </tr>
-            <tr>
-              <td style="width:68%; height:190pt;">${formattedReportHtml}</td>
-              <td style="width:32%; text-align:center; background-color:#fafafa;">
-                ${combinedImgDataUrl
-        ? `<img src="${combinedImgDataUrl}" width="175" style="max-width:175px; height:auto; border:1px solid #000;" /><br/>`
-        : ''
-      }
-                <div style="text-align:left; font-size:8pt; margin-top:4pt;">
-                  <strong>Категорија:</strong> ${escapeHtml(biradsCode)}<br/>
-                  <strong>Димензии:</strong> ${escapeHtml(dimensions)}<br/>
-                  <strong>Површина:</strong> ${coverage}%
-                </div>
-              </td>
-            </tr>
-          </table>
-
-          <table>
-            <tr>
-              <th style="width:32%;">Аплицирана терапија (Генерика)</th>
-              <th style="width:52%;">Форма и јачина, сигнатура, времетраење</th>
-              <th style="width:16%;">Поз. листа (Д/Н)</th>
-            </tr>
-            <tr>
-              <td>/</td>
-              <td>Не е аплицирана медикаментозна терапија при дијагностичката процедура</td>
-              <td>/</td>
-            </tr>
-          </table>
-
-          <table>
-            <tr>
-              <th>Упатство за понатамошно лекување и препорачана терапија:</th>
-            </tr>
-            <tr>
-              <td style="height:34pt;">${escapeHtml(furtherTreatmentText)}</td>
-            </tr>
-          </table>
-
-          <table>
-            <tr>
-              <td rowspan="2" style="width:15%; font-weight:bold; background-color:#f1f5f9;">Препораки:</td>
-              <td style="width:28%;">[ ] Боледување</td>
-              <td style="width:28%;">Денови, месеци: __________</td>
-              <td style="width:29%;">Шифра: ______________</td>
-            </tr>
-            <tr>
-              <td>[${analysisResult?.classification === 'benign' ? '✓' : ' '}] Контролен преглед</td>
-              <td>[ ] Ортопедско помагало</td>
-              <td>[${analysisResult?.classification === 'malignant' ? '✓' : ' '}] Конзилиум</td>
-            </tr>
-          </table>
-
-          <table class="no-border" style="margin-top:12pt;">
-            <tr>
-              <td style="width:40%;">
-                <strong>Датум на извештај:</strong> ${today}<br/>
-                <strong>Лекар:</strong> Спец. радиолог
-              </td>
-              <td style="width:20%; text-align:center; font-weight:bold; vertical-align:middle;">М.П.</td>
-              <td style="width:40%; text-align:center;">
-                <br/><br/>
-                _____________________________________<br/>
-                <span style="font-size:8pt;">Име и презиме / Факсимил и потпис</span>
-              </td>
-            </tr>
-          </table>
-
-          <div style="border-top:1px solid #000; padding-top:4pt; margin-top:6pt; font-size:7.5pt;">
-            <strong>Напомена:</strong> Осигуреното лице е должно во рок од 3 дена по извршениот специјалистичко-консултативен преглед во здравствената установа од секундарно или терциерно ниво да го посети избраниот лекар со медицинската документација, со цел остварување на правата од задолжителното здравствено осигурување. &nbsp; <strong>(ФЗОРСМ - Образец СИ)</strong>
-          </div>
-        </div>
-      </body>
-      </html>
-    `;
-
-    const blob = new Blob(['\ufeff', wordHtml], {
-      type: 'application/msword;charset=utf-8'
-    });
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(blob);
-    link.download = `${studyId || 'MedAI'}_Образец_СИ.doc`;
-    link.click();
-  };
-
-  const handlePrintPdf = () => {
-    if (!finalReport) return;
-    const printWindow = window.open('', '_blank', 'width=950,height=1100');
-    const today = new Date().toLocaleDateString('mk-MK');
-    const studyId = analysisResult?.study_id || '';
-    const biradsCode = analysisResult?.birads?.code || 'BI-RADS 0';
-    const dimensions = analysisResult?.lesion_dimensions || '/';
-    const coverage = (analysisResult?.mask_coverage_pct || 0).toFixed(1);
-
-    const mkbMap = {
-      malignant: {
-        code: 'N63 / D48.6',
-        desc: 'Неспецифицирана грутка во дојка / Неоплазма со несигурно однесување (Суспектен малигнитет)'
-      },
-      benign: {
-        code: 'N60.2 / D24',
-        desc: 'Фиброаденоза на дојка / Бенигна неоплазма на дојка'
-      },
-      normal: {
-        code: 'Z01.8',
-        desc: 'Друг специфициран специјален преглед (Уреден ултразвучен наод)'
-      }
-    };
-    const mkb = mkbMap[analysisResult?.classification] || {
-      code: 'N64.9',
-      desc: 'Нарушување на дојка, неспецифицирано'
-    };
+    const activePatient = patients.find((p) => String(p.id) === String(selectedPatientId));
+    const patientDisplayName = anonymizeHeader
+      ? 'АНОНИМИЗИРАН ПАЦИЕНТ (GDPR)'
+      : activePatient?.full_name || '';
 
     const recommendationMatch = finalReport.match(/Препорака:\s*([\s\S]*)$/);
     const furtherTreatmentText = recommendationMatch
       ? recommendationMatch[1].trim()
-      : 'Потребна е корелација со клиничкиот преглед и контрола по проценка на радиолог.';
       : getRecommendationText(analysisResult?.classification);
 
     const escapeHtml = (str) =>
@@ -1318,7 +1066,7 @@ export default function App() {
         <div class="col-half">
           <div class="line-row">
             <span class="lbl">Име и Презиме</span>
-            <span class="fill">${anonymizeHeader ? 'АНОНИМИЗИРАН ПАЦИЕНТ (GDPR)' : ''}</span>
+            <span class="fill">${escapeHtml(patientDisplayName)}</span>
           </div>
           <div class="line-row">
             <span class="lbl">Датум на раѓање</span>
@@ -1596,6 +1344,7 @@ export default function App() {
       : getRecommendationText(analysisResult?.classification)
     : '';
   const todayStr = new Date().toLocaleDateString('mk-MK');
+  const activePatient = patients.find((p) => String(p.id) === String(selectedPatientId));
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-800 flex flex-col font-sans">
@@ -1716,7 +1465,6 @@ export default function App() {
                         >
                           Отвори анализа
                         </button>
-
                       </div>
                     ))}
                   </div>
@@ -1811,8 +1559,8 @@ export default function App() {
                         m.tone === 'red'
                           ? 'bg-red-500'
                           : m.tone === 'amber'
-                            ? 'bg-amber-500'
-                            : 'bg-emerald-500';
+                          ? 'bg-amber-500'
+                          : 'bg-emerald-500';
                       return (
                         <div key={i} className="flex items-start gap-2 text-[11px] leading-snug">
                           <span className={`w-1.5 h-1.5 rounded-full mt-1.5 shrink-0 ${dotColor}`} />
@@ -1889,8 +1637,9 @@ export default function App() {
             </div>
 
             <div
-              className={`relative bg-slate-950 rounded-md overflow-hidden w-full ${!previewUrl ? 'h-[260px] flex items-center justify-center' : ''
-                }`}
+              className={`relative bg-slate-950 rounded-md overflow-hidden w-full ${
+                !previewUrl ? 'h-[260px] flex items-center justify-center' : ''
+              }`}
             >
               {analysisResult && (
                 <span className="absolute top-2.5 left-2.5 z-20 text-[11px] font-mono text-slate-200 bg-black/70 backdrop-blur-sm px-2 py-0.5 rounded border border-white/10">
@@ -2234,7 +1983,11 @@ export default function App() {
                 <div className="flex items-end">
                   <span className="whitespace-nowrap mr-1">Име и Презиме</span>
                   <span className="flex-1 border-b border-black font-semibold px-1 truncate">
-                    {analysisResult && anonymizeHeader ? 'АНОНИМИЗИРАН (GDPR)' : ''}
+                    {analysisResult
+                      ? anonymizeHeader
+                        ? 'АНОНИМИЗИРАН (GDPR)'
+                        : activePatient?.full_name || ''
+                      : ''}
                   </span>
                 </div>
                 <div className="flex items-center">
