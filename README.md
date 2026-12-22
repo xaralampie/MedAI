@@ -78,12 +78,6 @@ The original author's reported test results include:
 
 These figures are reported by the original model author on their held-out test set. They are not independent validation results for MedAI.
 
-**Original resources:**
-- [Hugging Face — Breast Ultrasound Models](https://huggingface.co/AmmarHannun/breast-ultrasound-models)
-- [GitHub — Original Source Code](https://github.com/Ammarhannun/breast-cancer-classification-segmentation)
-- [Original Live Demo](https://huggingface.co/spaces/AmmarHannun/breast-ultrasound-analyser)
-- [BUSI Dataset](https://huggingface.co/datasets/gymprathap/Breast-Cancer-Ultrasound-Images-Dataset)
-
 ### Model Attribution and License
 
 The classification and segmentation models used in MedAI were developed and published by **Ammar Hannun**. We use the pretrained ONNX model files and acknowledge the original author's work.
